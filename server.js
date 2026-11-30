@@ -9,6 +9,7 @@
 //
 // الفرق عن النسخة الرسمية: ما في ميتا ولا Cloud API ولا توكن ولا قالب.
 // الربط بيكون بمسح QR من تلفون صاحب المتجر (واتساب ← الأجهزة المرتبطة)،
+// أو بكتابة كود ربط من 8 أحرف من صفحة /pair (نفس الخطوات، بدون مسح)،
 // والجلسة بتنحفظ على القرص في auth_info/ فإعادة التشغيل ما بتحتاج مسح جديد
 // (طالما القرص موجود — شوف README.md عن Render والنسيان).
 //
@@ -300,6 +301,15 @@ let lastQrAt = null;
 let reconnectDelayMs = 5000;
 let stopping = false;
 
+// كود الربط برقم الهاتف (8 أحرف) — بديل عن مسح QR؛ بينحفظ بالذاكرة بس
+const PAIR_PHONE = '970595094659'; // رقم المتجر بصيغة دولية بدون +
+let lastPairingCode = null;
+let lastPairingCodeAt = null;
+let pairingCodeRequester = null; // للاختبارات فقط: دالة بديلة لطلب الكود
+function setPairingCodeRequester(fn) {
+  pairingCodeRequester = fn;
+}
+
 function setWhatsAppSender(fn) {
   waSenderOverride = fn;
 }
@@ -309,6 +319,8 @@ function getConnectionState() {
     connected: connectionState === 'open',
     hasQr: fs.existsSync(QR_FILE) && connectionState !== 'open',
     qrAt: lastQrAt,
+    pairingCode: lastPairingCode,
+    pairingCodeAt: lastPairingCodeAt,
     mode: MOCK ? 'mock' : 'live',
     uptimeSec: Math.floor(process.uptime()),
   };
@@ -361,6 +373,46 @@ async function sendWhatsAppCode(to, code) {
     console.error('[whatsapp] send failed:', err && err.message);
     throw Object.assign(new Error('تعذّر إرسال الكود على واتساب — أعد المحاولة.'), { status: 502, code: 'whatsapp_send_failed' });
   }
+}
+
+// كود ربط من 8 أحرف (حروف وأرقام بدون حروف ملتبسة) — للوضع الوهمي فقط
+const PAIR_CODE_CHARS = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
+function generatePairingCode() {
+  let code = '';
+  for (let i = 0; i < 8; i++) code += PAIR_CODE_CHARS[crypto.randomInt(PAIR_CODE_CHARS.length)];
+  return code;
+}
+
+// عرض الكود مجموعتين (ABCD EFGH) عشان يتقري بسهولة — الكتابة بدون فراغ
+function formatPairCode(code) {
+  return code ? `${code.slice(0, 4)} ${code.slice(4)}` : '';
+}
+
+// طلب كود ربط 8 أحرف من واتساب لرقم المتجر (بديل عن مسح QR).
+// بيرجع كود جديد كل مرة بينطلب — الكود بينتهي بسرعة (حوالي دقيقة)،
+// فاللي بده يربط لازم يكتب الكود بتلفونه فور ظهوره.
+async function requestPairingCode() {
+  if (connectionState === 'open') {
+    throw Object.assign(new Error('البوت متصل أصلاً — ما في حاجة لكود ربط.'), { status: 409, code: 'already_connected' });
+  }
+  let code;
+  if (pairingCodeRequester) {
+    code = await pairingCodeRequester();
+  } else if (MOCK) {
+    code = generatePairingCode();
+  } else if (!sock) {
+    throw Object.assign(new Error('خدمة واتساب لسا عم تجهّز — استنى كم ثانية وأعد المحاولة.'), { status: 503, code: 'whatsapp_starting' });
+  } else {
+    code = await sock.requestPairingCode(PAIR_PHONE);
+  }
+  if (!code || String(code).length !== 8) {
+    throw Object.assign(new Error('تعذّر إنشاء كود الربط — أعد المحاولة.'), { status: 502, code: 'pairing_failed' });
+  }
+  lastPairingCode = String(code);
+  lastPairingCodeAt = new Date().toISOString();
+  // الكود نفسه ما بينطبع بالكونسول أبداً — بيتقري بس من /pair
+  console.log('[wa] pairing code ready — open /pair to read it.');
+  return { pairingCode: lastPairingCode, pairingCodeAt: lastPairingCodeAt };
 }
 
 async function clearAuthDir() {
@@ -420,6 +472,8 @@ async function startWhatsApp() {
       reconnectDelayMs = 5000;
       try { fs.rmSync(QR_FILE, { force: true }); } catch { /* ignore */ }
       lastQrAt = null;
+      lastPairingCode = null;
+      lastPairingCodeAt = null;
       console.log('[wa] connected ✅ — bot is live on WhatsApp.');
     }
     if (connection === 'close') {
@@ -505,17 +559,29 @@ app.get('/health', (_req, res) => {
 app.get('/status', (_req, res) => res.json({ ok: true, ...getConnectionState() }));
 
 app.get('/', (_req, res) => {
-  res.json({ ok: true, service: 'whatsapp-web-bot (Baileys)', ...getConnectionState(), qr: '/qr' });
+  res.json({ ok: true, service: 'whatsapp-web-bot (Baileys)', ...getConnectionState(), qr: '/qr', pair: '/pair' });
 });
+
+// قسم كود الربط اللي بيظهر تحت QR — أو رابط لطلبه إذا ما في كود حالي
+function pairSection(s) {
+  if (s.pairingCode) {
+    return `<hr style="margin:24px 0" /><p>أو اربط برقم الهاتف بدل المسح — الكود الحالي:</p><p style="font-size:32px;letter-spacing:8px;font-weight:800;direction:ltr">${formatPairCode(s.pairingCode)}</p><p>واتساب ← الأجهزة المرتبطة ← ربط جهاز ← «الربط برقم الهاتف بدلاً من ذلك» ← اكتب الكود. <a href="/pair">صفحة الكود</a></p>`;
+  }
+  return `<hr style="margin:24px 0" /><p>أو اربط برقم الهاتف بدل المسح: <a href="/pair">اطلب كود ربط (8 أرقام)</a></p>`;
+}
 
 // صفحة QR — صاحب المتجر بيمسحها من تلفونه (واتساب ← الأجهزة المرتبطة)
 app.get('/qr', (_req, res) => {
   const s = getConnectionState();
-  const body = s.connected
-    ? `<h2>✅ متصل — البوت شغال على واتساب</h2><p>ما في حاجة تمسح أي شي. إذا بدك تفصل الجلسة، افصلها من واتساب على تلفونك (الأجهزة المرتبطة).</p>`
-    : s.hasQr
-      ? `<h2>📱 امسح هاد الكود من تلفونك</h2><p>واتساب ← القائمة (⋮) ← الأجهزة المرتبطة ← ربط جهاز ← امسح الكود.</p><img src="/qr.png" alt="WhatsApp QR" style="width:min(90vw,360px);height:auto;border:1px solid #ccc;border-radius:12px" /><p>الكود بيتجدد كل شوي — الصفحة بتتحدث لوحدها. إذا انتهت صلاحيته، بظهر كود جديد.</p>`
-      : `<h2>⏳ عم بجهّز كود الـ QR…</h2><p>استنى كم ثانية، الصفحة بتتحدث لوحدها.</p>`;
+  let body;
+  if (s.connected) {
+    body = `<h2>✅ متصل — البوت شغال على واتساب</h2><p>ما في حاجة تمسح أي شي. إذا بدك تفصل الجلسة، افصلها من واتساب على تلفونك (الأجهزة المرتبطة).</p>`;
+  } else if (s.hasQr) {
+    body = `<h2>📱 امسح هاد الكود من تلفونك</h2><p>واتساب ← القائمة (⋮) ← الأجهزة المرتبطة ← ربط جهاز ← امسح الكود.</p><img src="/qr.png" alt="WhatsApp QR" style="width:min(90vw,360px);height:auto;border:1px solid #ccc;border-radius:12px" /><p>الكود بيتجدد كل شوي — الصفحة بتتحدث لوحدها. إذا انتهت صلاحيته، بظهر كود جديد.</p>`;
+  } else {
+    body = `<h2>⏳ عم بجهّز كود الـ QR…</h2><p>استنى كم ثانية، الصفحة بتتحدث لوحدها.</p>`;
+  }
+  if (!s.connected) body += pairSection(s);
   res.send(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="8"><title>ربط بوت المتجر — واتساب</title></head><body style="font-family:system-ui,sans-serif;max-width:480px;margin:40px auto;padding:0 16px;text-align:center"><h1>🤖 بوت متجر د. صلاح زعرب</h1>${body}<p style="color:#666;font-size:14px">الحالة: ${s.state} — <a href="/status">/status</a> · <a href="/health">/health</a></p></body></html>`);
 });
 
@@ -524,6 +590,32 @@ app.get('/qr.png', (_req, res) => {
     return res.status(404).json({ ok: false, error: 'no QR right now — the bot is either connected or still starting' });
   }
   res.sendFile(QR_FILE);
+});
+
+// ── كود الربط برقم الهاتف (بديل عن مسح QR) ──────────────────────────────
+function pairPage(inner, s) {
+  return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ربط بوت المتجر برقم الهاتف — واتساب</title></head><body style="font-family:system-ui,sans-serif;max-width:480px;margin:40px auto;padding:0 16px;text-align:center"><h1>🤖 بوت متجر د. صلاح زعرب</h1>${inner}<p style="color:#666;font-size:14px">الحالة: ${s.state} — <a href="/qr">صفحة QR</a> · <a href="/status">/status</a> · <a href="/health">/health</a></p></body></html>`;
+}
+
+// GET /pair — بيطلب كود ربط جديد (8 أحرف) وبيرجعه JSON أو صفحة عربية.
+// كل زيارة للصفحة بتطلب كود جديد — الكود بينتهي بسرعة (حوالي دقيقة)،
+// فاللي بده يربط لازم يكتب الكود بتلفونه فور ظهوره.
+app.get('/pair', async (req, res) => {
+  const wantsJson = (req.headers.accept || '').includes('application/json') || req.query.format === 'json';
+  const s = getConnectionState();
+  if (s.connected) {
+    if (wantsJson) return res.json({ ok: true, connected: true, ...getConnectionState() });
+    return res.send(pairPage(`<h2>✅ متصل — البوت شغال على واتساب</h2><p>ما في حاجة لأي كود ربط.</p>`, getConnectionState()));
+  }
+  try {
+    const { pairingCode, pairingCodeAt } = await requestPairingCode();
+    if (wantsJson) return res.json({ ok: true, pairingCode, pairingCodeAt, ...getConnectionState() });
+    const inner = `<h2>🔢 كود الربط برقم الهاتف</h2><p>اكتب هاد الكود بتلفونك — ما في حاجة تمسح QR:</p><p style="font-size:44px;letter-spacing:10px;font-weight:800;direction:ltr">${formatPairCode(pairingCode)}</p><p>واتساب ← القائمة (⋮) ← <b>الأجهزة المرتبطة</b> ← <b>ربط جهاز</b> ← <b>«الربط برقم الهاتف بدلاً من ذلك»</b> ← اكتب الكود (8 أحرف، بدون فراغ).</p><p>الكود بينتهي بسرعة (حوالي دقيقة) — إذا ما زبط، <a href="/pair">اطلب كود جديد</a>.</p>`;
+    return res.send(pairPage(inner, getConnectionState()));
+  } catch (err) {
+    if (wantsJson) return sendError(res, err);
+    return res.status((err && err.status) || 500).send(pairPage(`<h2>⏳ ${err.message || 'تعذّر إنشاء الكود — أعد المحاولة.'}</h2><p><a href="/pair">حاول مجدداً</a> · <a href="/qr">أو ارجع لمسح QR</a></p>`, getConnectionState()));
+  }
 });
 
 // POST /send-code { phone } — نفس شكل خدمة الأكواد القديمة
@@ -624,4 +716,9 @@ module.exports = {
   sendWhatsAppCode,
   handleIncoming,
   CODE_TEXT,
+  PAIR_PHONE,
+  requestPairingCode,
+  setPairingCodeRequester,
+  generatePairingCode,
+  formatPairCode,
 };

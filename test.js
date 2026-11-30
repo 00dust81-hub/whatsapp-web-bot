@@ -15,7 +15,7 @@ const {
   app, buildReply, buildNonTextReply, askAI, REPLIES,
   normalizePhone, normalizePhoneToJid, sha256Hex,
   setWhatsAppSender, getConnectionState, sendWhatsAppCode, handleIncoming,
-  CODE_TEXT,
+  CODE_TEXT, requestPairingCode, setPairingCodeRequester, generatePairingCode,
 } = require('./server.js');
 
 const CATALOG_PRICES = [3, 7, 8, 10, 12];
@@ -374,6 +374,62 @@ async function check(name, fn) {
       const buf = Buffer.from(await png200.arrayBuffer());
       assert.ok(buf.equals(tinyPng), 'محتوى PNG لازم يطابق الملف');
     } finally {
+      if (fs.existsSync(qrFile)) fs.rmSync(qrFile);
+      srv.close();
+    }
+  });
+
+  // ── HTTP: كود الربط برقم الهاتف (/pair) ──
+  await check('HTTP: /pair — كود ربط 8 أحرف + /status بيشمل الكود + /qr لسا شغال', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const qrFile = path.join(__dirname, 'qr.png');
+    try {
+      // بدون بديل وبدون سوكيت (الاختبارات ما بتشغّل واتساب) → 503 واضح
+      const noSock = await realFetch(`${base}/pair?format=json`);
+      assert.strictEqual(noSock.status, 503);
+      assert.strictEqual((await noSock.json()).reason, 'whatsapp_starting');
+
+      // بديل وهمي ثابت للاختبار
+      setPairingCodeRequester(async () => 'ABCDEFGH');
+      const pairRes = await realFetch(`${base}/pair?format=json`);
+      assert.strictEqual(pairRes.status, 200);
+      const pairBody = await pairRes.json();
+      assert.strictEqual(pairBody.ok, true);
+      assert.strictEqual(pairBody.pairingCode, 'ABCDEFGH');
+      assert.ok(pairBody.pairingCodeAt, 'لازم pairingCodeAt');
+
+      const statusRes = await realFetch(`${base}/status`);
+      const st = await statusRes.json();
+      assert.strictEqual(st.pairingCode, 'ABCDEFGH', '/status لازم يشمل الكود');
+      assert.strictEqual(st.pairingCodeAt, pairBody.pairingCodeAt);
+
+      // صفحة HTML بتعرض الكود وخطوات الربط
+      const page = await realFetch(`${base}/pair`);
+      const html = await page.text();
+      assert.strictEqual(page.status, 200);
+      assert.ok(html.includes('ABCD EFGH'), 'الصفحة لازم تعرض الكود مجموعتين');
+      assert.ok(html.includes('الأجهزة المرتبطة'), 'الصفحة لازم فيها خطوات الربط');
+      assert.ok(html.includes('الربط برقم الهاتف بدلاً من ذلك'), 'الصفحة لازم فيها اسم زر واتساب');
+
+      // /qr لسا شغالة وبتشاور على /pair وبتعرض الكود الحالي
+      const qrPage = await realFetch(`${base}/qr`);
+      const qrHtml = await qrPage.text();
+      assert.strictEqual(qrPage.status, 200);
+      assert.ok(qrHtml.includes('/pair'), 'صفحة QR لازم تشاور على كود الربط');
+      assert.ok(qrHtml.includes('ABCD EFGH'), 'صفحة QR لازم تعرض الكود الحالي');
+
+      // توليد كود وهمي: 8 أحرف من مجموعة كروكفورد (بدون حروف ملتبسة)
+      for (let i = 0; i < 5; i++) {
+        const c = generatePairingCode();
+        assert.ok(/^[A-HJ-KM-NP-TV-Z2-9]{8}$/.test(c), `كود وهمي غلط: ${c}`);
+      }
+      // requestPairingCode المباشرة مع البديل الوهمي
+      const direct = await requestPairingCode();
+      assert.strictEqual(direct.pairingCode, 'ABCDEFGH');
+    } finally {
+      setPairingCodeRequester(null);
       if (fs.existsSync(qrFile)) fs.rmSync(qrFile);
       srv.close();
     }
