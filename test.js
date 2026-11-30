@@ -1374,7 +1374,8 @@ async function check(name, fn) {
     assert.ok(ask.includes('شفرتك'), `الرد: ${ask}`);
     assert.ok(ask.includes('شفرتي'), `الرد: ${ask}`);
     const saved = await buildReply('1234567890', jid);
-    assert.ok(saved.includes('وصلت الشفرة لأحمد'), `الرد: ${saved}`);
+    assert.ok(saved.includes('وصلت مشكلتك للدعم'), `الرد: ${saved}`);
+    assert.ok(!saved.includes('أحمد'), `الصيانة ما لازم تذكر أحمد: ${saved}`);
     assert.ok(!saved.includes('تم الإصلاح') && !saved.includes('صلّحنا'), `البوت ادّعى إصلاح: ${saved}`);
     assert.strictEqual(fakeMaintenance.length, 1, 'لازم تذكرة واحدة');
     assert.strictEqual(fakeMaintenance[0].sender_mask, '7888', 'القناع لازم آخر 4 أرقام بس');
@@ -1451,6 +1452,36 @@ async function check(name, fn) {
     const receipt = await buildReply('دفعت', 'v14-honest2');
     assert.ok(receipt.includes('أحمد بيأكّد'), `تأكيد الوصل: ${receipt}`);
     assert.ok(!receipt.includes('بنتحقق'), `تأكيد الوصل لسا فيه «بنتحقق»: ${receipt}`);
+  });
+
+  await check('v1.4.1: صيانة — الرد بيقول «الدعم» مش «أحمد بيفحص»، والحارس بيرفض ادّعاء فحص أحمد', async () => {
+    const ask = await buildReply('عندي مشكلة في الموقع', 'v141-maint1');
+    assert.ok(ask.includes('شفرتك'), `طلب الشفرة: ${ask}`);
+    assert.ok(!ask.includes('أحمد'), `طلب الشفرة لسا بيذكر أحمد: ${ask}`);
+    const saved = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => ({ ok: true, text: async () => 'وصلت الشفرة لأحمد، بيفحص حسابك وبيرجعلك.' });
+      assert.strictEqual(await askAI('عندي مشكلة'), null, 'الحارس ما رفض «وصلت الشفرة لأحمد»');
+      globalThis.fetch = async () => ({ ok: true, text: async () => 'The code reached Ahmad, he will check your account.' });
+      assert.strictEqual(await askAI('my book did not arrive'), null, 'الحارس ما رفض النسخة الإنجليزية');
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  await check('v1.4.1: اللوحة — قسم «إدارة المتجر» + صيانة «لسند» + ما في أي بيانات دخول', async () => {
+    const panelPath = path.join(__dirname, 'bot-panel', 'index.html');
+    const panel = fs.readFileSync(panelPath, 'utf8');
+    assert.ok(panel.includes('🏪 إدارة المتجر'), 'اللوحة ما فيها قسم إدارة المتجر');
+    assert.ok(panel.includes('https://00dust81-hub.github.io/#/admin'), 'رابط إدارة المتجر مش موجود');
+    assert.ok(panel.includes("'_blank'"), 'رابط إدارة المتجر لازم يفتح بتبويب جديد');
+    assert.ok(panel.includes('🔧 الصيانة — لسند'), 'قسم الصيانة مش موسوم «لسند»');
+    assert.ok(panel.includes('لسند</span>'), 'تذاكر الصيانة مش موسومة «لسند»');
+    // ما في أي بيانات دخول باللوحة أبداً — لا كلمة مرور ولا إيميل ولا توكن
+    assert.ok(!/type\s*=\s*["']password["']/i.test(panel), 'اللوحة فيها حقل كلمة مرور!');
+    assert.ok(!/password/i.test(panel), 'اللوحة فيها كلمة password!');
+    assert.ok(!/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(panel), 'اللوحة فيها إيميل!');
+    assert.ok(!/token\s*[:=]/i.test(panel), 'اللوحة فيها توكن!');
   });
 
   console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);

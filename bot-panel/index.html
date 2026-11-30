@@ -114,10 +114,19 @@
     </div>
   </section>
 
+  <!-- إدارة المتجر -->
+  <section>
+    <h2>🏪 إدارة المتجر</h2>
+    <p class="muted">لوحة تحكم المتجر نفسها — الطلبات والكتب والحسابات. بتفتح بتبويب جديد، والدخول من حسابك إنت.</p>
+    <div class="row">
+      <button class="btn-main" onclick="window.open('https://00dust81-hub.github.io/#/admin', '_blank')">🏪 افتح إدارة المتجر</button>
+    </div>
+  </section>
+
   <!-- الصيانة -->
   <section>
-    <h2>🔧 الصيانة</h2>
-    <p class="muted">تذاكر صيانة — زبون عنده مشكلة بالموقع أو الكتاب ما وصله. افحص حسابه بالشفرة، وبس تصلّحها اضغط «✅ تم الإصلاح» عشان البوت يبلّغ الزبون. البوت ما بيدّعي أبداً إنه صلّح شي لحاله.</p>
+    <h2>🔧 الصيانة — لسند</h2>
+    <p class="muted">تذاكر صيانة — لسند (الدعم). زبون عنده مشكلة بالموقع أو الكتاب ما وصله — التذكرة بتوصل لسند، هو بيفحص حساب الزبون بالشفرة وبيصلّحها، وبس تتصلّح اضغط «✅ تم الإصلاح» عشان البوت يبلّغ الزبون. البوت ما بيدّعي أبداً إنه صلّح شي لحاله.</p>
     <div id="maintBox"><p class="muted">عم بجيب تذاكر الصيانة…</p></div>
     <div class="row" style="margin-top:8px">
       <button class="btn-ghost" onclick="loadMaintenance()">🔄 تحديث الصيانة</button>
@@ -414,7 +423,7 @@ async function loadMaintenance() {
     box.innerHTML = list.map(t => {
       const isNew = t.status === 'new';
       return '<div class="receipt">' +
-        '<b>•••• ' + esc(t.sender_mask || '????') + '</b> — 🔑 شفرة: <b dir="ltr">' + esc(t.code || '—') + '</b><br>' +
+        '<b>•••• ' + esc(t.sender_mask || '????') + '</b> <span class="pill warn">لسند</span> — 🔑 شفرة: <b dir="ltr">' + esc(t.code || '—') + '</b><br>' +
         '<span>المشكلة: ' + esc(t.problem || '—') + '</span><br>' +
         '<span class="small">' + esc(fmtTime(t.created_at)) + ' — ' + (isNew ? '🆕 جديدة — لسا ما تم الإصلاح' : '✅ تم الإصلاح') + '</span>' +
         '<div class="row" style="margin-top:8px">' +
