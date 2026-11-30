@@ -104,6 +104,26 @@
     </div>
   </section>
 
+  <!-- الطلبات -->
+  <section>
+    <h2>🛒 الطلبات (شراء موجَّه)</h2>
+    <p class="muted">طلبات شراء من البوت — بانتظار تأكيدك للدفع. الزر «✅ تأكيد الدفع» بيبعت للزبون «تم تأكيد الدفع ✅» وبيطلب منه شفرته من الموقع. البوت ما بيأكّد أي دفع لحاله — التأكيد بس لما تضغط إنت.</p>
+    <div id="purchBox"><p class="muted">عم بجيب الطلبات…</p></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn-ghost" onclick="loadPurchases()">🔄 تحديث الطلبات</button>
+    </div>
+  </section>
+
+  <!-- الصيانة -->
+  <section>
+    <h2>🔧 الصيانة</h2>
+    <p class="muted">تذاكر صيانة — زبون عنده مشكلة بالموقع أو الكتاب ما وصله. افحص حسابه بالشفرة، وبس تصلّحها اضغط «✅ تم الإصلاح» عشان البوت يبلّغ الزبون. البوت ما بيدّعي أبداً إنه صلّح شي لحاله.</p>
+    <div id="maintBox"><p class="muted">عم بجيب تذاكر الصيانة…</p></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn-ghost" onclick="loadMaintenance()">🔄 تحديث الصيانة</button>
+    </div>
+  </section>
+
   <!-- التحكم -->
   <section>
     <h2>⏸️ التحكم بالبوت</h2>
@@ -178,6 +198,8 @@ async function loadStatus() {
       '<p class="stat">⏱️ شغال من: <b>' + esc(fmtUptime(s.uptimeSec)) + '</b></p>' +
       '<p class="stat">💬 رسايل اليوم: <b>' + (s.messagesToday == null ? '—' : esc(s.messagesToday)) + '</b></p>' +
       '<p class="stat">📅 طلبات مواعيد جديدة: <b>' + (s.appointmentsNew == null ? '—' : esc(s.appointmentsNew)) + '</b></p>' +
+      '<p class="stat">🛒 طلبات بانتظار تأكيد الدفع: <b>' + (s.purchasesAwaiting == null ? '—' : esc(s.purchasesAwaiting)) + '</b></p>' +
+      '<p class="stat">🔧 تذاكر صيانة جديدة: <b>' + (s.maintenanceNew == null ? '—' : esc(s.maintenanceNew)) + '</b></p>' +
       '<p class="small">الحالة: ' + esc(s.state || '') + '</p>';
     document.getElementById('pauseBtn').disabled = !!s.paused;
     document.getElementById('resumeBtn').disabled = !s.paused;
@@ -333,6 +355,90 @@ async function markContacted(id, btn) {
   }
 }
 
+// ── الطلبات (v1.4.0) ──
+const PURCHASE_STATUS_LABEL = { awaiting_transfer: '⏳ بانتظار التحويل', awaiting_receipt: '📷 بانتظار صورة الوصل', awaiting_confirm: '🟡 بانتظار تأكيدك للدفع', awaiting_code: '🔑 بانتظار شفرة الزبون', done: '✅ مكتمل', cancelled: '❌ ملغي' };
+const PAY_METHOD_LABEL = { jawwal: 'جوال باي', palpay: 'محفظة بال بي', bank: 'بنك فلسطين' };
+async function loadPurchases() {
+  try {
+    hideErr();
+    const data = await api('/purchases');
+    const list = data.purchases || [];
+    const box = document.getElementById('purchBox');
+    if (!list.length) {
+      box.innerHTML = '<p class="muted">ما في طلبات شراء بعد — أول ما زبون يطلب شراء بيظهر هون.</p>';
+      return;
+    }
+    box.innerHTML = list.map(p => {
+      const needsConfirm = p.status === 'awaiting_confirm';
+      return '<div class="receipt">' +
+        '<b>' + esc(p.book_title || 'كتاب') + '</b> — •••• ' + esc(p.sender_mask || '????') + '<br>' +
+        '<span>💳 طريقة الدفع: ' + esc(PAY_METHOD_LABEL[p.method] || p.method || '—') + (p.bank_needed ? ' — ⚠️ <b>أحمد بيبعت رقم حساب بنك فلسطين للزبون بنفسه</b>' : '') + '</span><br>' +
+        '<span>الحالة: ' + esc(PURCHASE_STATUS_LABEL[p.status] || p.status || '—') + '</span><br>' +
+        (p.site_code ? '<span>🔑 شفرة الموقع: <b dir="ltr">' + esc(p.site_code) + '</b> — الحساب مربوط ✅</span><br>' : '') +
+        '<span class="small">' + esc(fmtTime(p.created_at)) + '</span>' +
+        '<div class="row" style="margin-top:8px">' +
+        (needsConfirm ? '<button class="btn-green" onclick="confirmPurchase(' + p.id + ', this)">✅ تأكيد الدفع</button>' : '') +
+        '</div>' +
+        '</div>';
+    }).join('');
+  } catch (e) {
+    document.getElementById('purchBox').innerHTML = '<p class="muted">ما قدرت أجيب الطلبات — الخدمة مش واصلة.</p>';
+    showErr('الطلبات مش واصلة: ' + e.message);
+  }
+}
+async function confirmPurchase(id, btn) {
+  try {
+    hideErr();
+    btn.disabled = true;
+    btn.textContent = '⏳ جاري التأكيد…';
+    await api('/purchases/' + id + '/confirm', { method: 'POST' });
+    loadPurchases();
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = '✅ تأكيد الدفع';
+    showErr('ما قدرت أأكّد الدفع: ' + e.message);
+  }
+}
+
+// ── الصيانة (v1.4.0) ──
+async function loadMaintenance() {
+  try {
+    hideErr();
+    const data = await api('/maintenance');
+    const list = data.tickets || [];
+    const box = document.getElementById('maintBox');
+    if (!list.length) {
+      box.innerHTML = '<p class="muted">ما في تذاكر صيانة — الأمور تمام 🌿</p>';
+      return;
+    }
+    box.innerHTML = list.map(t => {
+      const isNew = t.status === 'new';
+      return '<div class="receipt">' +
+        '<b>•••• ' + esc(t.sender_mask || '????') + '</b> — 🔑 شفرة: <b dir="ltr">' + esc(t.code || '—') + '</b><br>' +
+        '<span>المشكلة: ' + esc(t.problem || '—') + '</span><br>' +
+        '<span class="small">' + esc(fmtTime(t.created_at)) + ' — ' + (isNew ? '🆕 جديدة — لسا ما تم الإصلاح' : '✅ تم الإصلاح') + '</span>' +
+        '<div class="row" style="margin-top:8px">' +
+        (isNew ? '<button class="btn-green" onclick="markFixed(' + t.id + ', this)">✅ تم الإصلاح</button>' : '') +
+        '</div>' +
+        '</div>';
+    }).join('');
+  } catch (e) {
+    document.getElementById('maintBox').innerHTML = '<p class="muted">ما قدرت أجيب تذاكر الصيانة — الخدمة مش واصلة.</p>';
+    showErr('تذاكر الصيانة مش واصلة: ' + e.message);
+  }
+}
+async function markFixed(id, btn) {
+  try {
+    hideErr();
+    btn.disabled = true;
+    await api('/maintenance/' + id + '/fixed', { method: 'POST' });
+    loadMaintenance();
+  } catch (e) {
+    btn.disabled = false;
+    showErr('ما قدرت أعلّم التذكرة: ' + e.message);
+  }
+}
+
 // ── التحكم ──
 async function pauseBot() {
   try {
@@ -437,6 +543,8 @@ async function saveTrain() {
 loadStatus();
 loadConversations();
 loadAppointments();
+loadPurchases();
+loadMaintenance();
 loadTrain();
 newTestChat();
 setInterval(loadStatus, 30000);

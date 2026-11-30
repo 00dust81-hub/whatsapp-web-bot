@@ -122,6 +122,22 @@ function derive(r) {
     topicIntro: enFill(en.topic_intro),
     notFound: enFill(en.not_found),
     handover: enFill(en.handover),
+    purchaseAsk: enFill(en.purchase_ask),
+    purchasePickBook: enFill(en.purchase_pick_book),
+    purchaseMethod: enFill(en.purchase_method),
+    purchaseTransfer: enFill(en.purchase_transfer),
+    purchaseTransferBank: enFill(en.purchase_transfer_bank),
+    purchaseAskReceipt: enFill(en.purchase_ask_receipt),
+    purchaseReceiptReceived: enFill(en.purchase_receipt_received),
+    purchaseWaitingConfirm: enFill(en.purchase_waiting_confirm),
+    purchaseConfirmed: enFill(en.purchase_confirmed),
+    purchaseAskCode: enFill(en.purchase_ask_code),
+    purchaseCodeSaved: enFill(en.purchase_code_saved),
+    purchaseCancelled: enFill(en.purchase_cancelled),
+    codeInvalid: enFill(en.code_invalid),
+    maintAskCode: enFill(en.maint_ask_code),
+    maintSaved: enFill(en.maint_saved),
+    maintFixed: enFill(en.maint_fixed),
   };
   return {
     replies: r, books, storeUrl, payNumber, contestEnd, contestEndIso, contestOpen, couponCode, couponPercent,
@@ -159,7 +175,10 @@ function syncFacts(r) {
     return `${b.n}. ${b.title} — ${b.price} شيكل${cat}${desc}`;
   }).join('\n');
   r.ai = r.ai || {};
-  r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، ثم إرسال صورة وصل الدفع على الواتساب، ويتم التحقق وإرسال الكتاب.\nالتسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nالرد على مدار الساعة (24/7).`;
+  r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، أو بنك فلسطين (رقم الحساب بيبعته أحمد على الواتساب — لا تخترع رقم حساب أبداً)؛ ثم إرسال صورة وصل الدفع على الواتساب، والبوت بيأكّد بس وصول الصورة — أحمد بيأكّد الدفع بنفسه.
+الشراء الموجَّه: الزبون بيقول «بدي اشتري» → البوت بيسأله «هل تريد حجز كتابك وشرائه؟» وبيعرض الكتب مرقّمة → بيختار رقم → بيختار طريقة الدفع (1 جوال باي / 2 بال بي / 3 بنك فلسطين) → بيحوّل → بيقول «تم التحويل» → بيبعت صورة الوصل → أحمد بيأكّد الدفع من اللوحة → البوت بيطلب شفرته من الموقع (10 أرقام من صفحة «شفرتي» في المتجر) → بيربطها بطلبه.
+شفرة الموقع: كل زبون عنده شفرة من 10 أرقام بصفحة «شفرتي» في المتجر (وبتظهر في «مكتبتي») — بها بيعرف المتجر طلبه وبيفتح كتابه من غير اسم ولا حساب.
+الصيانة: إذا قال الزبون عنده مشكلة في الموقع أو الكتاب ما وصله → البوت بيطلب شفرته → بيسجّل تذكرة صيانة → أحمد بيفحص حسابه وبيصلّحها → البوت بيبعت «تم الإصلاح ✅» بس لما أحمد يضغط «تم الإصلاح» باللوحة. البوت ما بيدّعي أبداً إنه صلّح شي أو فحص حساب بنفسه.\nالتسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nالرد على مدار الساعة (24/7).`;
   if (r.replies && typeof r.replies.coupon === 'string') {
     // حدّث كود الكوبون ونسبة الخصم بالنص إذا كانوا بالصيغة المعروفة
     r.replies.coupon = r.replies.coupon
@@ -282,6 +301,22 @@ function stringsFor(lang) {
     topicIntro: fill(D.replies.replies.topic_intro || ''),
     notFound: fill(D.replies.replies.not_found || ''),
     handover: fill(D.replies.replies.handover || ''),
+    purchaseAsk: fill(D.replies.replies.purchase_ask || ''),
+    purchasePickBook: fill(D.replies.replies.purchase_pick_book || ''),
+    purchaseMethod: fill(D.replies.replies.purchase_method || ''),
+    purchaseTransfer: fill(D.replies.replies.purchase_transfer || ''),
+    purchaseTransferBank: fill(D.replies.replies.purchase_transfer_bank || ''),
+    purchaseAskReceipt: fill(D.replies.replies.purchase_ask_receipt || ''),
+    purchaseReceiptReceived: fill(D.replies.replies.purchase_receipt_received || ''),
+    purchaseWaitingConfirm: fill(D.replies.replies.purchase_waiting_confirm || ''),
+    purchaseConfirmed: fill(D.replies.replies.purchase_confirmed || ''),
+    purchaseAskCode: fill(D.replies.replies.purchase_ask_code || ''),
+    purchaseCodeSaved: fill(D.replies.replies.purchase_code_saved || ''),
+    purchaseCancelled: fill(D.replies.replies.purchase_cancelled || ''),
+    codeInvalid: fill(D.replies.replies.code_invalid || ''),
+    maintAskCode: fill(D.replies.replies.maint_ask_code || ''),
+    maintSaved: fill(D.replies.replies.maint_saved || ''),
+    maintFixed: fill(D.replies.replies.maint_fixed || ''),
   };
 }
 
@@ -297,7 +332,7 @@ const testSessions = new Map(); // جلسات محادثة الاختبار من
 function getSession(sender, store = sessions) {
   // (v1.3.0) history = آخر 6 تبادلات (زبون+بوت)؛ lastBook/lastTopicBooks =
   // سياق المحادثة لأسئلة المتابعة («وكم سعره؟» / «بدي إياه» / «الأول»)
-  if (!store.has(sender)) store.set(sender, { state: 'idle', greeted: false, history: [], lastBook: null, lastTopicBooks: null, lang: 'ar', booking: null });
+  if (!store.has(sender)) store.set(sender, { state: 'idle', greeted: false, history: [], lastBook: null, lastTopicBooks: null, lang: 'ar', booking: null, purchase: null, maintenance: null });
   const s = store.get(sender);
   if (!Array.isArray(s.history)) s.history = [];
   return s;
@@ -445,6 +480,53 @@ function stuckReply(S, lang) {
   return `التنزيل علّق عندك؟ لا تقلق 🌿\nأي كتاب؟ اختار رقمه:\n${lines}\n\nجرّب على واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة لحاله، ولو ضل معلّق أحمد بيبعتلك الـPDF هون مباشرة.`;
 }
 
+// ══════════════════════════════════════════════════════════════════════
+// (v1.4.0) شراء موجَّه + صيانة — شفرة الموقع: 10 أرقام بالظبط
+// (صفحة «شفرتي» — /code — وبتظهر في «مكتبتي»؛ تُولَّد تلقائياً لكل جهاز).
+// ══════════════════════════════════════════════════════════════════════
+function parseSiteCode(text) {
+  const digits = String(text || '').replace(/\D/g, '');
+  return digits.length === 10 ? digits : null;
+}
+
+const PAY_METHOD_LABELS = { jawwal: 'جوال باي', palpay: 'محفظة بال بي', bank: 'بنك فلسطين' };
+const PAY_METHOD_LABELS_EN = { jawwal: 'Jawwal Pay', palpay: 'PalPay wallet', bank: 'Bank of Palestine' };
+
+function purchaseBookList(lang) {
+  return D.books.map((b) => `${b.n}. ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`).join('\n');
+}
+function purchaseAskReply(S, lang) {
+  return `${S.purchaseAsk}\n${S.purchasePickBook}\n${purchaseBookList(lang)}`;
+}
+function purchaseMethodReply(purchase, S, lang) {
+  return fill(S.purchaseMethod)
+    .replaceAll('{title}', purchase.bookTitle || '')
+    .replaceAll('{price}', String(purchase.price || ''));
+}
+function purchaseTransferReply(purchase, S, lang) {
+  if (purchase.method === 'bank') return S.purchaseTransferBank;
+  const label = lang === 'en' ? (PAY_METHOD_LABELS_EN[purchase.method] || purchase.method) : (PAY_METHOD_LABELS[purchase.method] || purchase.method);
+  return fill(S.purchaseTransfer)
+    .replaceAll('{price}', String(purchase.price || ''))
+    .replaceAll('{method}', label);
+}
+function pickBookNumber(text) {
+  if (!/^[1-7]$/.test(text)) return null;
+  return Number(text);
+}
+function pickNamedBookNumber(text) {
+  if (!text || text.length < 4) return null;
+  const b = D.books.find((x) => text.includes(normalize(x.title)) || normalize(x.title).includes(text));
+  return b ? b.n : null;
+}
+function pickPayMethod(text) {
+  if (/^[123]$/.test(text)) return ['jawwal', 'palpay', 'bank'][Number(text) - 1];
+  if (/(جوال باي|جوال|jawwal)/.test(text)) return 'jawwal';
+  if (/(بال بي|بالبي|palpay)/.test(text)) return 'palpay';
+  if (/(بنك فلسطين|بنك|bank)/.test(text)) return 'bank';
+  return null;
+}
+
 // (v1.3.1) طلب التحدث مع صاحب المتجر — تحويل صادق، بدون تظاهر.
 // «أحمد» لحالها ما بتكفي (ممكن تكون اسم الزبون نفسه — «أنا أحمد»)، لازم
 // نية واضحة (بدي/احكي/مع/صاحب) أو النداء المباشر «أحمد».
@@ -480,6 +562,8 @@ function aiGuard(reply) {
     if (normText.includes(p)) return null;
   }
   if (/(تم (تاكيد )?الحجز|حجزك (مؤكد|تم|جاهز)|موعدك (يوم|بتاريخ|الساعه|الساعة|غدا|بكرا)|رسوم الموعد|سعر الموعد|تكلفه الموعد|الموعد مجاني)/.test(normText)) return null;
+  // (v1.4.0) ممنوع ادّعاء تأكيد دفع أو تحقق من وصل — التأكيد بس من أحمد باللوحة
+  if (/(تم تاكيد الدفع|الدفع مؤكد|تم التحقق من الوصل|الوصل صحيح|تم استلام الدفع|تم التاكد من الدفع|payment confirmed|receipt verified|payment verified)/.test(normText)) return null;
   if (text.length > D.maxReplyChars) {
     text = text.slice(0, D.maxReplyChars);
     const cut = text.lastIndexOf(' ');
@@ -550,6 +634,139 @@ async function buildReplyInner(rawText, sender, store, session) {
   const S = stringsFor(lang);
   const isRealSender = String(sender || '').includes('@s.whatsapp.net');
 
+  // ── شراء موجَّه v1.4.0: آلة الحالات أولاً ──
+  // ملاحظة: حالات الدفع الوسطى (pay_method/transfer/receipt/confirm) ما
+  // بتبدأ بـ 'awaiting_purchase' — لهيك القائمة كاملة هون، مش startsWith بس.
+  const PURCHASE_STATES = ['awaiting_purchase_confirm', 'awaiting_purchase_book', 'awaiting_pay_method', 'awaiting_transfer', 'awaiting_receipt', 'awaiting_confirm', 'awaiting_purchase_code'];
+  if (session.state && PURCHASE_STATES.includes(session.state)) {
+    // طلب شراء جديد بأي وقت وسط التدفق → بيعيد من الأول (حالة نظيفة)
+    if (/(بدي اشتري|بدي احجز كتاب|احجز كتاب|حجز كتاب|شراء|buy a book|i want to buy|want to buy|book a book)/.test(text)) {
+      session.state = 'awaiting_purchase_confirm';
+      session.purchase = null;
+      session.lastTopicBooks = null;
+      return purchaseAskReply(S, lang);
+    }
+    if (/^(الغاء|بطلت|الغي|كنسل|cancel)/.test(text)) {
+      session.state = 'idle';
+      session.purchase = null;
+      return S.purchaseCancelled;
+    }
+    if (isOwnerRequest(text)) {
+      session.state = 'idle';
+      session.purchase = null;
+      return S.handover;
+    }
+    const p = session.purchase || {};
+    // تأكيد الشراء: رقم = اختيار الكتاب مباشرة؛ «أيوه» = اعرض الكتب؛ «لا» = إلغاء
+    if (session.state === 'awaiting_purchase_confirm' || session.state === 'awaiting_purchase_book') {
+      const n = pickBookNumber(text) || pickNamedBookNumber(text);
+      if (n) {
+        const book = D.books[n - 1];
+        session.purchase = { bookN: book.n, bookTitle: book.title, price: book.price, id: null };
+        session.state = 'awaiting_pay_method';
+        return purchaseMethodReply(session.purchase, S, lang);
+      }
+      if (/^(ايوه|نعم|تمام|اه|اكيد|اوك|ok|yes|yep|sure)$/.test(text)) {
+        session.state = 'awaiting_purchase_book';
+        return purchaseAskReply(S, lang);
+      }
+      if (/^(لا|لأ|لا شكرا|مش بدي|not now|no|nope)$/.test(text)) {
+        session.state = 'idle';
+        session.purchase = null;
+        return S.purchaseCancelled;
+      }
+      return purchaseAskReply(S, lang);
+    }
+    // اختيار طريقة الدفع: 1 جوال باي / 2 بال بي / 3 بنك فلسطين (أو الاسم)
+    if (session.state === 'awaiting_pay_method') {
+      const m = pickPayMethod(text);
+      if (m) {
+        p.method = m;
+        p.methodLabel = PAY_METHOD_LABELS[m];
+        p.bankNeeded = m === 'bank';
+        session.purchase = p;
+        session.state = 'awaiting_transfer';
+        // الحفظ بس لمرسل واتساب حقيقي؛ محادثة الاختبار بتجرب التدفق بدون حفظ
+        if (isRealSender) {
+          p.id = await savePurchase(maskJid(sender), p.bookN, p.bookTitle, p.method, p.bankNeeded);
+        }
+        return purchaseTransferReply(p, S, lang);
+      }
+      return purchaseMethodReply(p, S, lang);
+    }
+    // بانتظار التحويل: «تم التحويل» → اطلب صورة الوصل
+    if (session.state === 'awaiting_transfer') {
+      if (/(تم التحويل|تم تحويل|حولت|تم الدفع|done|transferred|i (have )?transferred|sent (the )?money)/.test(text)) {
+        // الصورة وصلت مع «تم التحويل» بنفس الرسالة — هي الوصل نفسه
+        if (session._withImage) {
+          session._withImage = false;
+          session.state = 'awaiting_confirm';
+          if (isRealSender && p.id) await updatePurchase(p.id, { status: 'awaiting_confirm' });
+          return S.purchaseReceiptReceived;
+        }
+        session.state = 'awaiting_receipt';
+        if (isRealSender && p.id) await updatePurchase(p.id, { status: 'awaiting_receipt' });
+        return S.purchaseAskReceipt;
+      }
+      return purchaseTransferReply(p, S, lang);
+    }
+    // بانتظار الوصل: الصورة هي الوصل (مع تعليق أو بدونه)؛ نص بلا صورة → اطلبه تاني
+    if (session.state === 'awaiting_receipt') {
+      if (session._withImage) {
+        session._withImage = false;
+        return await handlePurchaseReceipt(sender, session);
+      }
+      if (!p.bookN) return S.receiptAck;
+      return S.purchaseAskReceipt;
+    }
+    // بانتظار تأكيد أحمد: أي رسالة → تذكير قصير (التأكيد بس من اللوحة)
+    if (session.state === 'awaiting_confirm') {
+      return S.purchaseWaitingConfirm;
+    }
+    // آخر خطوة: الشفرة من الموقع (10 أرقام)
+    if (session.state === 'awaiting_purchase_code') {
+      const code = parseSiteCode(rawText);
+      if (!code) return S.codeInvalid;
+      const title = p.bookTitle || '';
+      session.state = 'idle';
+      session.purchase = null;
+      if (isRealSender && p.id) await updatePurchase(p.id, { status: 'done', site_code: code });
+      return fill(S.purchaseCodeSaved).replaceAll('{title}', title);
+    }
+  }
+
+  // ── صيانة v1.4.0: بانتظار الشفرة ──
+  if (session.state === 'awaiting_maint_code') {
+    if (/(بدي اشتري|بدي احجز كتاب|احجز كتاب|حجز كتاب|شراء|buy a book|i want to buy|want to buy|book a book)/.test(text)) {
+      // طلب شراء جديد — الصيانة بتتلغى والشراء بيبدأ من الأول (مشغّل الشراء تحت)
+      session.state = 'idle';
+      session.maintenance = null;
+    } else if (/^(الغاء|بطلت|الغي|كنسل|cancel)/.test(text)) {
+      session.state = 'idle';
+      session.maintenance = null;
+      return lang === 'en' ? 'No problem — write to us any time.' : 'تمام، إذا رجعت المشكلة اكتبلنا بأي وقت 🌿';
+    } else if (isOwnerRequest(text)) {
+      session.state = 'idle';
+      session.maintenance = null;
+      return S.handover;
+    } else {
+      const code = parseSiteCode(rawText);
+      if (!code) return S.codeInvalid;
+      const mnt = session.maintenance || {};
+      session.state = 'idle';
+      session.maintenance = null;
+      if (isRealSender) await saveMaintenance(maskJid(sender), code, mnt.problem || '');
+      return S.maintSaved;
+    }
+  }
+
+  // (v1.4.0) طلب شراء وسط حجز موعد → الشراء بيبدأ، والحجز بيتلغى
+  if ((session.state === 'awaiting_booking_name' || session.state === 'awaiting_booking_day') &&
+      /(بدي اشتري|بدي احجز كتاب|احجز كتاب|حجز كتاب|شراء|buy a book|i want to buy|want to buy|book a book)/.test(text)) {
+    session.state = 'idle';
+    session.booking = null;
+  }
+
   // ── حجز موعد: آلة الحالات أولاً (الاسم واليوم إجابات حرة) ──
   if (session.state === 'awaiting_booking_name' || session.state === 'awaiting_booking_day') {
     // (v1.3.1) طلب صاحب المتجر وسط الحجز — إلغاء الطلب وتحويل صادق.
@@ -585,6 +802,23 @@ async function buildReplyInner(rawText, sender, store, session) {
         : 'عذراً — صار خلل بتسجيل الطلب. جرّب تاني، أو اكتب رسالتك هون.';
     }
     return withEscalation(S.bookingSaved.replaceAll('{name}', name).replaceAll('{day}', day), lang);
+  }
+
+  // (v1.4.0) شراء موجَّه — «بدي اشتري» / «بدي احجز كتاب» / «حجز كتاب» / «شراء»
+  // قبل فروع الحجز: «احجز كتاب» فيها «حجز» وكانت بتتحسب طلب موعد.
+  if (/(بدي اشتري|بدي احجز كتاب|احجز كتاب|حجز كتاب|شراء|buy a book|i want to buy|want to buy|book a book)/.test(text)) {
+    session.state = 'awaiting_purchase_confirm';
+    session.purchase = null;
+    session.lastTopicBooks = null;
+    return purchaseAskReply(S, lang);
+  }
+
+  // (v1.4.0) صيانة — مشكلة بالموقع / الكتاب ما وصل — قبل «التنزيل معلّق»
+  // («الموقع مش شغال» فيها «مش شغال» وكانت بتروح لمسار التنزيل)
+  if (/(عندي مشكله|في مشكله|مشكله في الموقع|مشكلة في الموقع|الموقع مش شغال|الموقع معطل|الكتاب ما وصلني|ما وصلني الكتاب|في عطل|عطل في الموقع|مشكله|site (is )?not working|website (is )?not working|my book (didn.t|did not) arrive|book didn.t arrive)/.test(text)) {
+    session.state = 'awaiting_maint_code';
+    session.maintenance = { problem: String(rawText || '').slice(0, 200) };
+    return S.maintAskCode;
   }
 
   // معلومات الموعد (سعر/رسوم/أوقات) — بدون بدء الحجز وبدون أي تأكيد
@@ -678,7 +912,7 @@ async function buildReplyInner(rawText, sender, store, session) {
     return `${notFoundReply(S, lang)}\n\n${optionsHint(lang)}`;
   }
 
-  if (/(وصل|اثبات|دفعت|حولت|حوّلت|تم الدفع|صوره|صورة|receipt|payment proof|i paid|paid)/.test(text)) {
+  if (/(وصل|اثبات|دفعت|حولت|حوّلت|تم الدفع|تم التحويل|تم تحويل|صوره|صورة|receipt|payment proof|i paid|paid)/.test(text)) {
     session.state = 'awaiting_receipt';
     return withEscalation(S.receiptAck, lang);
   }
@@ -979,6 +1213,168 @@ async function countAppointmentsNew() {
   }
 }
 
+// (v1.4.0) الطلبات — جدول bot_purchases (آخر 4 أرقام بس،
+// الرقم الكامل ما بينحفظ أبداً). الحالات: awaiting_transfer /
+// awaiting_receipt / awaiting_confirm / awaiting_code / done / cancelled.
+// site_code = شفرة الموقع (10 أرقام) — بتتعبى بآخر خطوة بعد تأكيد الدفع.
+async function savePurchase(senderMask, bookN, bookTitle, method, bankNeeded) {
+  if (!sbConfigured()) return null;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_purchases`, {
+      method: 'POST',
+      headers: sbHeaders({ Prefer: 'return=representation' }),
+      body: JSON.stringify([{
+        sender_mask: String(senderMask || '????').slice(-4),
+        book_n: Number(bookN) || 0,
+        book_title: String(bookTitle || '').slice(0, 120),
+        method: String(method || '').slice(0, 20),
+        status: 'awaiting_transfer',
+        bank_needed: !!bankNeeded,
+      }]),
+    });
+    if (!res.ok) {
+      console.error('[panel] purchase save failed:', res.status);
+      return null;
+    }
+    const rows = await res.json().catch(() => []);
+    return Array.isArray(rows) && rows[0] ? rows[0].id : null;
+  } catch (err) {
+    console.error('[panel] purchase save failed:', err && err.message);
+    return null;
+  }
+}
+
+async function updatePurchase(id, patch) {
+  if (!sbConfigured() || id == null) return false;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_purchases?id=eq.${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: sbHeaders({ Prefer: 'return=minimal' }),
+      body: JSON.stringify(patch),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchPurchases(limit = 100) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_purchases?select=id,sender_mask,book_n,book_title,method,status,site_code,bank_needed,created_at&order=created_at.desc&limit=${limit}`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة الطلبات من قاعدة البيانات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function fetchPurchaseById(id) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_purchases?select=id,sender_mask,book_n,book_title,method,status,site_code,bank_needed,created_at&id=eq.${encodeURIComponent(id)}`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) return null;
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+// عدد الطلبات بانتظار تأكيد الدفع — للوحة التحكم.
+async function countPurchasesAwaitingConfirm() {
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/bot_purchases?select=id&status=eq.awaiting_confirm&limit=1`,
+      { headers: sbHeaders({ Prefer: 'count=exact' }) }
+    );
+    if (!res.ok) return null;
+    const range = res.headers && res.headers.get ? res.headers.get('content-range') : null;
+    if (!range) return null;
+    const total = Number(String(range).split('/')[1]);
+    return Number.isFinite(total) ? total : null;
+  } catch {
+    return null;
+  }
+}
+
+// (v1.4.0) الصيانة — جدول bot_maintenance (آخر 4 أرقام بس).
+// code = شفرة الموقع (10 أرقام)، problem = وصف المشكلة بكلام الزبون،
+// status 'new' (بانتظار الفحص) أو 'fixed' (تم الإصلاح من أحمد).
+async function saveMaintenance(senderMask, code, problem) {
+  if (!sbConfigured()) return null;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_maintenance`, {
+      method: 'POST',
+      headers: sbHeaders({ Prefer: 'return=representation' }),
+      body: JSON.stringify([{
+        sender_mask: String(senderMask || '????').slice(-4),
+        code: String(code || '').slice(0, 10),
+        problem: String(problem || '').slice(0, 200),
+        status: 'new',
+      }]),
+    });
+    if (!res.ok) {
+      console.error('[panel] maintenance save failed:', res.status);
+      return null;
+    }
+    const rows = await res.json().catch(() => []);
+    return Array.isArray(rows) && rows[0] ? rows[0].id : null;
+  } catch (err) {
+    console.error('[panel] maintenance save failed:', err && err.message);
+    return null;
+  }
+}
+
+async function fetchMaintenance(limit = 100) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_maintenance?select=id,sender_mask,code,problem,status,created_at&order=created_at.desc&limit=${limit}`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة تذاكر الصيانة من قاعدة البيانات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function fetchMaintenanceById(id) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_maintenance?select=id,sender_mask,code,problem,status,created_at&id=eq.${encodeURIComponent(id)}`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) return null;
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+async function markMaintenanceFixed(id) {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_maintenance?id=eq.${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: sbHeaders({ Prefer: 'return=representation' }),
+      body: JSON.stringify({ status: 'fixed' }),
+    });
+    if (!res.ok) return false;
+    const rows = await res.json().catch(() => []);
+    return Array.isArray(rows) && rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+// عدد تذاكر الصيانة الجديدة — للوحة التحكم.
+async function countMaintenanceNew() {
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/bot_maintenance?select=id&status=eq.new&limit=1`,
+      { headers: sbHeaders({ Prefer: 'count=exact' }) }
+    );
+    if (!res.ok) return null;
+    const range = res.headers && res.headers.get ? res.headers.get('content-range') : null;
+    if (!range) return null;
+    const total = Number(String(range).split('/')[1]);
+    return Number.isFinite(total) ? total : null;
+  } catch {
+    return null;
+  }
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // النقل — Baileys (WhatsApp Web) + QR
 // ══════════════════════════════════════════════════════════════════════
@@ -1205,6 +1601,19 @@ async function startWhatsApp() {
   });
 }
 
+// (v1.4.0) وصول صورة الوصل وسط تدفق الشراء: الحالة → بانتظار تأكيد أحمد.
+// البوت بيأكّد بس وصول الصورة — التحقق من الدفع نفسه من أحمد باللوحة.
+async function handlePurchaseReceipt(jid, session) {
+  const S = stringsFor(session.lang || 'ar');
+  const p = session.purchase || {};
+  session.state = 'awaiting_confirm';
+  session._withImage = false;
+  if (String(jid || '').includes('@s.whatsapp.net') && p.id) {
+    await updatePurchase(p.id, { status: 'awaiting_confirm' });
+  }
+  return S.purchaseReceiptReceived;
+}
+
 // توجيه رسالة واردة واحدة للعقل، والرد عليها.
 // (v1.2.0) كل رسالة واردة وكل رد بيتسجّلوا بجدول bot_messages (آخر 4 أرقام
 // من رقم الزبون بس) — نار وانسى، التسجيل ما بيوقف الرد أبداً.
@@ -1233,8 +1642,16 @@ async function handleIncoming(msg) {
   if (image) {
     logBotMessage(mask, 'in', 'image', '📷 صورة (إيصال محتمل)');
     if (paused) return;
+    const session = getSession(jid);
     if (caption) {
+      // الصورة وصلت مع تعليق — التعليق بيمر على العقل، وعلامة _withImage
+      // بتخلي حالة «بانتظار الوصل» تعرف إن الصورة موجودة فعلاً.
+      session._withImage = true;
       const reply = await buildReply(caption, jid);
+      await sendWhatsApp(jid, reply);
+      logBotMessage(mask, 'out', 'text', reply);
+    } else if (session.state === 'awaiting_receipt' && session.purchase) {
+      const reply = await handlePurchaseReceipt(jid, session);
       await sendWhatsApp(jid, reply);
       logBotMessage(mask, 'out', 'text', reply);
     } else {
@@ -1578,11 +1995,133 @@ app.post('/approve', async (req, res) => {
   }
 });
 
+// (v1.4.0) الطلبات — للوحة التحكم.
+app.get('/purchases', async (_req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  try {
+    const rows = await fetchPurchases();
+    return res.json({ ok: true, purchases: rows });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// POST /purchases/:id/confirm — أحمد بيأكّد الدفع من اللوحة.
+// البوت بيبعت للزبون «تم تأكيد الدفع ✅» + بيطلب شفرته من الموقع —
+// التأكيد بس لما أحمد يضغط، البوت ما بيدّعي تأكيد لحاله أبداً.
+// مسموح إعادة التأكيد إذا كانت الحالة awaiting_code (إعادة إرسال الطلب).
+async function confirmPurchaseById(id) {
+  const row = await fetchPurchaseById(id);
+  if (!row) {
+    throw Object.assign(new Error('الطلب مش موجود.'), { status: 404, code: 'not_found' });
+  }
+  if (row.status === 'done') {
+    throw Object.assign(new Error('الطلب مكتمل أصلاً.'), { status: 400, code: 'already_done' });
+  }
+  if (row.status !== 'awaiting_confirm' && row.status !== 'awaiting_code') {
+    throw Object.assign(new Error('الطلب لسا ما وصل لمرحلة تأكيد الدفع.'), { status: 400, code: 'wrong_status' });
+  }
+  const jid = findJidByMask(row.sender_mask);
+  if (!jid) {
+    throw Object.assign(new Error('ما لقيت محادثة بهاد الرقم — لازم الزبون يكون حكى مع البوت بعد آخر إعادة تشغيل.'), { status: 404, code: 'unknown_mask' });
+  }
+  const canSend = Boolean(waSenderOverride) || MOCK || getConnectionState().connected;
+  if (!canSend) {
+    throw Object.assign(new Error('واتساب مش متصل حالياً — أعد المحاولة بعد قليل.'), { status: 503, code: 'whatsapp_not_connected' });
+  }
+  const ok = await updatePurchase(id, { status: 'awaiting_code' });
+  if (!ok) {
+    throw Object.assign(new Error('تعذّر حفظ التأكيد — أعد المحاولة.'), { status: 502, code: 'db_error' });
+  }
+  const session = getSession(jid);
+  session.state = 'awaiting_purchase_code';
+  session.purchase = { id: row.id, bookN: row.book_n, bookTitle: row.book_title, price: null, method: row.method };
+  const S = stringsFor(session.lang || 'ar');
+  const msg = fill(S.purchaseConfirmed).replaceAll('{title}', row.book_title || '');
+  await sendWhatsApp(jid, msg);
+  void logBotMessage(maskJid(jid), 'out', 'text', msg);
+  return { mask: maskJid(jid), title: row.book_title || '' };
+}
+app.post('/purchases/:id/confirm', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  const id = String(req.params.id || '');
+  if (!/^\d+$/.test(id)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_id', error: 'رقم الطلب غير صحيح.' });
+  }
+  try {
+    const r = await confirmPurchaseById(id);
+    return res.json({ ok: true, confirmed: true, mask: r.mask });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// (v1.4.0) الصيانة — للوحة التحكم.
+app.get('/maintenance', async (_req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  try {
+    const rows = await fetchMaintenance();
+    return res.json({ ok: true, tickets: rows });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// POST /maintenance/:id/fixed — أحمد صلّح المشكلة بنفسه، والبوت بيبلّغ
+// الزبون «تم الإصلاح ✅». البوت ما بيدّعي أبداً إنه صلّح شي لحاله.
+async function fixMaintenanceById(id) {
+  const row = await fetchMaintenanceById(id);
+  if (!row) {
+    throw Object.assign(new Error('التذكرة مش موجودة.'), { status: 404, code: 'not_found' });
+  }
+  if (row.status === 'fixed') return { already: true, mask: row.sender_mask };
+  const jid = findJidByMask(row.sender_mask);
+  if (!jid) {
+    throw Object.assign(new Error('ما لقيت محادثة بهاد الرقم — لازم الزبون يكون حكى مع البوت بعد آخر إعادة تشغيل.'), { status: 404, code: 'unknown_mask' });
+  }
+  const canSend = Boolean(waSenderOverride) || MOCK || getConnectionState().connected;
+  if (!canSend) {
+    throw Object.assign(new Error('واتساب مش متصل حالياً — أعد المحاولة بعد قليل.'), { status: 503, code: 'whatsapp_not_connected' });
+  }
+  const ok = await markMaintenanceFixed(id);
+  if (!ok) {
+    throw Object.assign(new Error('تعذّر حفظ الإصلاح — أعد المحاولة.'), { status: 502, code: 'db_error' });
+  }
+  const session = getSession(jid);
+  const S = stringsFor(session.lang || 'ar');
+  await sendWhatsApp(jid, S.maintFixed);
+  void logBotMessage(maskJid(jid), 'out', 'text', S.maintFixed);
+  return { mask: row.sender_mask };
+}
+app.post('/maintenance/:id/fixed', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  const id = String(req.params.id || '');
+  if (!/^\d+$/.test(id)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_id', error: 'رقم التذكرة غير صحيح.' });
+  }
+  try {
+    const r = await fixMaintenanceById(id);
+    return res.json({ ok: true, fixed: true, already: !!r.already, mask: r.mask });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
 // GET /bot-state — حالة البوت للوحة التحكم.
 app.get('/bot-state', async (_req, res) => {
   const s = getConnectionState();
   const messagesToday = sbConfigured() ? await countMessagesToday() : null;
   const appointmentsNew = sbConfigured() ? await countAppointmentsNew() : null;
+  const purchasesAwaiting = sbConfigured() ? await countPurchasesAwaitingConfirm() : null;
+  const maintenanceNew = sbConfigured() ? await countMaintenanceNew() : null;
   return res.json({
     ok: true,
     connected: s.connected,
@@ -1591,6 +2130,8 @@ app.get('/bot-state', async (_req, res) => {
     uptimeSec: s.uptimeSec,
     messagesToday,
     appointmentsNew,
+    purchasesAwaiting,
+    maintenanceNew,
     mode: s.mode,
   });
 });
@@ -1654,6 +2195,21 @@ module.exports = {
   APPROVAL_TEXT,
   approveByMask,
   findJidByMask,
+  // الشراء الموجَّه والصيانة (v1.4.0)
+  parseSiteCode,
+  handlePurchaseReceipt,
+  savePurchase,
+  updatePurchase,
+  fetchPurchases,
+  fetchPurchaseById,
+  countPurchasesAwaitingConfirm,
+  confirmPurchaseById,
+  saveMaintenance,
+  fetchMaintenance,
+  fetchMaintenanceById,
+  markMaintenanceFixed,
+  countMaintenanceNew,
+  fixMaintenanceById,
   isOwnerRequest,
   isWantBook,
   escalationLine,

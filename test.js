@@ -19,6 +19,7 @@ const {
   setWhatsAppSender, getConnectionState, sendWhatsAppCode, handleIncoming,
   CODE_TEXT, requestPairingCode, setPairingCodeRequester, generatePairingCode,
   APPROVAL_TEXT, approveByMask, findJidByMask,
+  parseSiteCode,
 } = require('./server.js');
 
 const CATALOG_PRICES = [3, 7, 8, 10, 12];
@@ -61,6 +62,13 @@ let fakeMsgClock = Date.now();
 const fakeAppointments = []; // {id, sender_mask, name, day, status, created_at}
 let fakeApptId = 0;
 let fakeApptClock = Date.now();
+// (v1.4.0) طلبات الشراء الوهمية + تذاكر الصيانة الوهمية
+const fakePurchases = []; // {id, sender_mask, book_n, book_title, method, status, site_code, bank_needed, created_at}
+let fakePurchId = 0;
+let fakePurchClock = Date.now();
+const fakeMaintenance = []; // {id, sender_mask, code, problem, status, created_at}
+let fakeMaintId = 0;
+let fakeMaintClock = Date.now();
 function fakeRest(url, opts) {
   const u = new URL(url);
   const method = (opts && opts.method) || 'GET';
@@ -93,6 +101,99 @@ function fakeRest(url, opts) {
     }
     // GET — مع دعم status=eq.new + count=exact + limit
     let rows = [...fakeAppointments];
+    const statusEq = u.searchParams.get('status');
+    if (statusEq && statusEq.startsWith('eq.')) rows = rows.filter((r) => r.status === statusEq.slice(3));
+    const total = rows.length;
+    rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const limit = Number(u.searchParams.get('limit') || 100);
+    rows = rows.slice(0, limit);
+    const wantCount = ((opts && opts.headers && opts.headers.Prefer) || '').includes('count=exact');
+    const range = wantCount ? (total > 0 ? `0-${Math.min(rows.length, total) - 1}/${total}` : '*/0') : null;
+    return Promise.resolve({
+      ok: true, status: 200, json: async () => rows,
+      headers: { get: (n) => (String(n).toLowerCase() === 'content-range' ? range : null) },
+    });
+  }
+  if (table === 'bot_purchases') {
+    if (method === 'POST') {
+      const rows = JSON.parse(opts.body);
+      const out = [];
+      for (const r of rows) {
+        fakePurchClock += 1000;
+        const row = {
+          id: ++fakePurchId,
+          sender_mask: r.sender_mask,
+          book_n: r.book_n,
+          book_title: r.book_title,
+          method: r.method,
+          status: r.status || 'awaiting_transfer',
+          site_code: r.site_code ?? null,
+          bank_needed: !!r.bank_needed,
+          created_at: new Date(fakePurchClock).toISOString(),
+        };
+        fakePurchases.push(row);
+        out.push(row);
+      }
+      return Promise.resolve({ ok: true, status: 201, json: async () => out, headers: noHeaders });
+    }
+    if (method === 'PATCH') {
+      const idEq = u.searchParams.get('id');
+      const id = idEq && idEq.startsWith('eq.') ? Number(idEq.slice(3)) : null;
+      const patch = JSON.parse(opts.body);
+      const row = fakePurchases.find((a) => a.id === id);
+      if (!row) return Promise.resolve({ ok: true, status: 200, json: async () => [], headers: noHeaders });
+      Object.assign(row, patch);
+      return Promise.resolve({ ok: true, status: 200, json: async () => [row], headers: noHeaders });
+    }
+    // GET — مع دعم id=eq. + status=eq. + count=exact + limit
+    let rows = [...fakePurchases];
+    const idEq = u.searchParams.get('id');
+    if (idEq && idEq.startsWith('eq.')) rows = rows.filter((r) => r.id === Number(idEq.slice(3)));
+    const statusEq = u.searchParams.get('status');
+    if (statusEq && statusEq.startsWith('eq.')) rows = rows.filter((r) => r.status === statusEq.slice(3));
+    const total = rows.length;
+    rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const limit = Number(u.searchParams.get('limit') || 100);
+    rows = rows.slice(0, limit);
+    const wantCount = ((opts && opts.headers && opts.headers.Prefer) || '').includes('count=exact');
+    const range = wantCount ? (total > 0 ? `0-${Math.min(rows.length, total) - 1}/${total}` : '*/0') : null;
+    return Promise.resolve({
+      ok: true, status: 200, json: async () => rows,
+      headers: { get: (n) => (String(n).toLowerCase() === 'content-range' ? range : null) },
+    });
+  }
+  if (table === 'bot_maintenance') {
+    if (method === 'POST') {
+      const rows = JSON.parse(opts.body);
+      const out = [];
+      for (const r of rows) {
+        fakeMaintClock += 1000;
+        const row = {
+          id: ++fakeMaintId,
+          sender_mask: r.sender_mask,
+          code: r.code,
+          problem: r.problem,
+          status: r.status || 'new',
+          created_at: new Date(fakeMaintClock).toISOString(),
+        };
+        fakeMaintenance.push(row);
+        out.push(row);
+      }
+      return Promise.resolve({ ok: true, status: 201, json: async () => out, headers: noHeaders });
+    }
+    if (method === 'PATCH') {
+      const idEq = u.searchParams.get('id');
+      const id = idEq && idEq.startsWith('eq.') ? Number(idEq.slice(3)) : null;
+      const patch = JSON.parse(opts.body);
+      const row = fakeMaintenance.find((a) => a.id === id);
+      if (!row) return Promise.resolve({ ok: true, status: 200, json: async () => [], headers: noHeaders });
+      Object.assign(row, patch);
+      return Promise.resolve({ ok: true, status: 200, json: async () => [row], headers: noHeaders });
+    }
+    // GET — مع دعم id=eq. + status=eq. + count=exact + limit
+    let rows = [...fakeMaintenance];
+    const idEq = u.searchParams.get('id');
+    if (idEq && idEq.startsWith('eq.')) rows = rows.filter((r) => r.id === Number(idEq.slice(3)));
     const statusEq = u.searchParams.get('status');
     if (statusEq && statusEq.startsWith('eq.')) rows = rows.filter((r) => r.status === statusEq.slice(3));
     const total = rows.length;
@@ -1145,6 +1246,211 @@ async function check(name, fn) {
     assert.ok(enWant.includes('Store books') && enWant.includes('shekels'), `«I want a book»: ${enWant.slice(0, 100)}`);
     const price = await buildReply('كم السعر؟', 'v131-price-var');
     assert.ok(price.includes('كتب المتجر'), `«كم السعر؟»: ${price.slice(0, 100)}`);
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // v1.4.0 «النسخة الجبارة» — الشراء الموجَّه + الصيانة
+  // ══════════════════════════════════════════════════════════════════
+  await check('v1.4.0: parseSiteCode — 10 أرقام بالظبط، والفراغات بتنقبل', async () => {
+    assert.strictEqual(parseSiteCode('1234567890'), '1234567890');
+    assert.strictEqual(parseSiteCode('12 34 56 78 90'), '1234567890');
+    assert.strictEqual(parseSiteCode('شفرتي: 1234567890'), '1234567890');
+    assert.strictEqual(parseSiteCode('123456789'), null, '9 أرقام لازم تنرفض');
+    assert.strictEqual(parseSiteCode('12345678901'), null, '11 رقم لازم تنرفض');
+    assert.strictEqual(parseSiteCode('ما عندي شفرة'), null);
+    assert.strictEqual(parseSiteCode(''), null);
+  });
+
+  await check('v1.4.0: شراء موجَّه — التدفق كامل (كتاب → طريقة → تم التحويل → وصل → تأكيد → شفرة)', async () => {
+    fakePurchases.length = 0;
+    const jid = '970599123456@s.whatsapp.net';
+    sent.length = 0;
+    const ask = await buildReply('بدي اشتري', jid);
+    assert.ok(ask.includes('هل تريد حجز كتابك وشرائه'), `الرد: ${ask}`);
+    assert.ok(ask.includes('1. فإنك بأعيننا') && ask.includes('7. مقبرة القرارات الصغيرة'), `الرد: ${ask}`);
+    const method = await buildReply('3', jid);
+    assert.ok(method.includes('ملامح غزة') && method.includes('10 شيكل'), `«3»: ${method}`);
+    assert.ok(method.includes('جوال باي') && method.includes('بنك فلسطين'), `الرد: ${method}`);
+    const transfer = await buildReply('1', jid);
+    assert.ok(transfer.includes('0599624258'), `الرد: ${transfer}`);
+    assert.ok(transfer.includes('10 شيكل'), `الرد: ${transfer}`);
+    assert.strictEqual(fakePurchases.length, 1, 'لازم صف شراء واحد');
+    assert.strictEqual(fakePurchases[0].sender_mask, '3456', 'القناع لازم آخر 4 أرقام بس');
+    assert.strictEqual(fakePurchases[0].book_n, 3);
+    assert.strictEqual(fakePurchases[0].book_title, 'ملامح غزة ونهاية إسرائيل');
+    assert.strictEqual(fakePurchases[0].method, 'jawwal');
+    assert.strictEqual(fakePurchases[0].status, 'awaiting_transfer');
+    assert.strictEqual(fakePurchases[0].bank_needed, false);
+    const askReceipt = await buildReply('تم التحويل', jid);
+    assert.ok(askReceipt.includes('صورة الوصل'), `الرد: ${askReceipt}`);
+    assert.strictEqual(fakePurchases[0].status, 'awaiting_receipt');
+    // صورة الوصل بدون تعليق — البوت بيأكّد وصولها بس، ما بيدّعي تحقق
+    sent.length = 0;
+    await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { imageMessage: {} } });
+    assert.strictEqual(sent.length, 1);
+    assert.ok(sent[0].body.includes('وصل الإيصال'), `الرد: ${sent[0].body}`);
+    assert.ok(sent[0].body.includes('أحمد بيأكده'), `الرد: ${sent[0].body}`);
+    assert.ok(!sent[0].body.includes('تم تأكيد الدفع'), 'البوت أكّد الدفع قبل أحمد!');
+    assert.strictEqual(fakePurchases[0].status, 'awaiting_confirm');
+
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const listRes = await realFetch(`${base}/purchases`);
+      assert.strictEqual(listRes.status, 200);
+      const listBody = await listRes.json();
+      assert.strictEqual(listBody.purchases.length, 1);
+      assert.strictEqual(listBody.purchases[0].book_title, 'ملامح غزة ونهاية إسرائيل');
+      assert.ok(!JSON.stringify(listBody).includes('970599123456'), 'الرقم الكامل ظهر في الرد!');
+
+      const badId = await realFetch(`${base}/purchases/abc/confirm`, { method: 'POST' });
+      assert.strictEqual(badId.status, 400);
+      const missing = await realFetch(`${base}/purchases/999/confirm`, { method: 'POST' });
+      assert.strictEqual(missing.status, 404);
+
+      const id = listBody.purchases[0].id;
+      sent.length = 0;
+      const okRes = await realFetch(`${base}/purchases/${id}/confirm`, { method: 'POST' });
+      assert.strictEqual(okRes.status, 200);
+      assert.strictEqual((await okRes.json()).confirmed, true);
+      assert.strictEqual(fakePurchases[0].status, 'awaiting_code');
+      assert.strictEqual(sent.length, 1, 'لازم رسالة واتساب واحدة للزبون');
+      assert.strictEqual(sent[0].jid, jid);
+      assert.ok(sent[0].body.includes('تم تأكيد الدفع'), `الرسالة: ${sent[0].body}`);
+      assert.ok(sent[0].body.includes('شفرتك'), `الرسالة: ${sent[0].body}`);
+
+      // شفرة غلط → بيطلبها تاني، والحالة ما بتتغير
+      const badCode = await buildReply('12345', jid);
+      assert.ok(badCode.includes('عشرة أرقام'), `الرد: ${badCode}`);
+      assert.strictEqual(fakePurchases[0].status, 'awaiting_code');
+      // آخر خطوة: الشفرة بفراغات زي ما بتظهر بالموقع
+      const done = await buildReply('12 34 56 78 90', jid);
+      assert.ok(done.includes('شفرتك مربوطة'), `الرد: ${done}`);
+      assert.ok(done.includes('ملامح غزة'), `الرد: ${done}`);
+      assert.strictEqual(fakePurchases[0].status, 'done');
+      assert.strictEqual(fakePurchases[0].site_code, '1234567890');
+
+      const st = await realFetch(`${base}/bot-state`);
+      const sb = await st.json();
+      assert.strictEqual(sb.purchasesAwaiting, 0, 'بعد التأكيد ما لازم يضل طلبات بانتظار');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.4.0: بنك فلسطين — ما في رقم حساب مخترع أبداً + علَم bank_needed', async () => {
+    fakePurchases.length = 0;
+    const jid = '970599555111@s.whatsapp.net';
+    await buildReply('بدي اشتري', jid);
+    await buildReply('1', jid);
+    const bank = await buildReply('3', jid);
+    assert.ok(bank.includes('بنك فلسطين'), `الرد: ${bank}`);
+    assert.ok(bank.includes('أحمد بيبعتلك رقم حساب بنك فلسطين'), `الرد: ${bank}`);
+    assert.ok(!bank.includes('0599624258'), `الرد فيه رقم موبايل كحساب بنك!: ${bank}`);
+    assert.ok(!/\d{9,}/.test(bank), `الرد فيه رقم طويل كحساب بنك: ${bank}`);
+    assert.strictEqual(fakePurchases.length, 1);
+    assert.strictEqual(fakePurchases[0].method, 'bank');
+    assert.strictEqual(fakePurchases[0].bank_needed, true, 'لازم علَم بنك فلسطين');
+    assert.strictEqual(fakePurchases[0].status, 'awaiting_transfer');
+  });
+
+  await check('v1.4.0: طلب شراء جديد وسط التدفق بيعيد من الأول', async () => {
+    const jid = '970599111222@s.whatsapp.net';
+    await buildReply('بدي اشتري', jid);
+    await buildReply('2', jid); // اختار كتاب — وصل لاختيار طريقة الدفع
+    const again = await buildReply('بدي اشتري', jid);
+    assert.ok(again.includes('هل تريد حجز كتابك وشرائه'), `الرد: ${again}`);
+    assert.ok(again.includes('1. فإنك بأعيننا'), `الرد: ${again}`);
+    const m2 = await buildReply('5', jid);
+    assert.ok(m2.includes('ماذا لو آخر صلاتك'), `«5» بعد إعادة البدء: ${m2}`);
+  });
+
+  await check('v1.4.0: صيانة — التدفق كامل (مشكلة → شفرة → تذكرة → تم الإصلاح) + /maintenance', async () => {
+    fakeMaintenance.length = 0;
+    const jid = '970599777888@s.whatsapp.net';
+    sent.length = 0;
+    const ask = await buildReply('عندي مشكلة في الموقع', jid);
+    assert.ok(ask.includes('شفرتك'), `الرد: ${ask}`);
+    assert.ok(ask.includes('شفرتي'), `الرد: ${ask}`);
+    const saved = await buildReply('1234567890', jid);
+    assert.ok(saved.includes('وصلت الشفرة لأحمد'), `الرد: ${saved}`);
+    assert.ok(!saved.includes('تم الإصلاح') && !saved.includes('صلّحنا'), `البوت ادّعى إصلاح: ${saved}`);
+    assert.strictEqual(fakeMaintenance.length, 1, 'لازم تذكرة واحدة');
+    assert.strictEqual(fakeMaintenance[0].sender_mask, '7888', 'القناع لازم آخر 4 أرقام بس');
+    assert.strictEqual(fakeMaintenance[0].code, '1234567890');
+    assert.ok(fakeMaintenance[0].problem.includes('مشكلة'), `المشكلة: ${fakeMaintenance[0].problem}`);
+    assert.strictEqual(fakeMaintenance[0].status, 'new');
+
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const listRes = await realFetch(`${base}/maintenance`);
+      assert.strictEqual(listRes.status, 200);
+      const listBody = await listRes.json();
+      assert.strictEqual(listBody.tickets.length, 1);
+      assert.strictEqual(listBody.tickets[0].code, '1234567890');
+      assert.ok(!JSON.stringify(listBody).includes('970599777888'), 'الرقم الكامل ظهر في الرد!');
+
+      const badId = await realFetch(`${base}/maintenance/abc/fixed`, { method: 'POST' });
+      assert.strictEqual(badId.status, 400);
+      const missing = await realFetch(`${base}/maintenance/999/fixed`, { method: 'POST' });
+      assert.strictEqual(missing.status, 404);
+
+      const id = listBody.tickets[0].id;
+      sent.length = 0;
+      const okRes = await realFetch(`${base}/maintenance/${id}/fixed`, { method: 'POST' });
+      assert.strictEqual(okRes.status, 200);
+      assert.strictEqual((await okRes.json()).fixed, true);
+      assert.strictEqual(fakeMaintenance[0].status, 'fixed');
+      assert.strictEqual(sent.length, 1, 'لازم رسالة واتساب واحدة للزبون');
+      assert.strictEqual(sent[0].jid, jid);
+      assert.ok(sent[0].body.includes('تم الإصلاح'), `الرسالة: ${sent[0].body}`);
+
+      // إعادة الإصلاح لنفس التذكرة → already:true وبدون رسالة تانية
+      sent.length = 0;
+      const again = await realFetch(`${base}/maintenance/${id}/fixed`, { method: 'POST' });
+      assert.strictEqual(again.status, 200);
+      assert.strictEqual((await again.json()).already, true);
+      assert.strictEqual(sent.length, 0, 'لازم ما تنبعت رسالة تانية');
+
+      const st = await realFetch(`${base}/bot-state`);
+      const sb = await st.json();
+      assert.strictEqual(sb.maintenanceNew, 0, 'بعد الإصلاح ما لازم يضل تذاكر جديدة');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.4.0: صيانة — «الموقع مش شغال» و«الكتاب ما وصلني» بيطلبوا الشفرة، و«مش شغال» لسا تنزيل', async () => {
+    const a = await buildReply('الموقع مش شغال', 'v14-maint1');
+    assert.ok(a.includes('شفرتك'), `«الموقع مش شغال»: ${a}`);
+    const b = await buildReply('الكتاب ما وصلني', 'v14-maint2');
+    assert.ok(b.includes('شفرتك'), `«الكتاب ما وصلني»: ${b}`);
+    const c = await buildReply('مش شغال', 'v14-maint3');
+    assert.ok(c.includes('التنزيل علّق'), `«مش شغال» لسا لازم تروح للتنزيل: ${c}`);
+  });
+
+  await check('v1.4.0: الحارس بيرفض رد ذكاء فيه «تم تأكيد الدفع» أو «الوصل صحيح»', async () => {
+    const saved = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => ({ ok: true, text: async () => 'تم تأكيد الدفع ✅ كتابك بيوصلك هلأ.' });
+      assert.strictEqual(await askAI('دفعت'), null, 'الحارس ما رفض «تم تأكيد الدفع»');
+      globalThis.fetch = async () => ({ ok: true, text: async () => 'الوصل صحيح، تم التحقق من الوصل.' });
+      assert.strictEqual(await askAI('بعت الوصل'), null, 'الحارس ما رفض «الوصل صحيح»');
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  await check('v1.4.0: صدق الوصل — خطوات الشراء والوصل بيقولوا «أحمد بيأكّد» مش «بنتحقق»', async () => {
+    const buy = await buildReply('كيف أشتري', 'v14-honest1');
+    assert.ok(buy.includes('أحمد بيأكّد الدفع'), `خطوات الشراء: ${buy}`);
+    assert.ok(!buy.includes('بنتحقق'), `خطوات الشراء لسا فيها «بنتحقق»: ${buy}`);
+    const receipt = await buildReply('دفعت', 'v14-honest2');
+    assert.ok(receipt.includes('أحمد بيأكّد'), `تأكيد الوصل: ${receipt}`);
+    assert.ok(!receipt.includes('بنتحقق'), `تأكيد الوصل لسا فيه «بنتحقق»: ${receipt}`);
   });
 
   console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);
