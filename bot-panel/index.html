@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة تحكم بوت المتجر 🤖</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: #f4f1ea; color: #222; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 12px 12px 40px; }
+  h1 { font-size: 22px; margin: 8px 0 2px; text-align: center; }
+  .sub { text-align: center; color: #666; font-size: 13px; margin: 0 0 14px; }
+  section { background: #fff; border: 1px solid #e3ddd0; border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pill { display: inline-block; padding: 6px 12px; border-radius: 999px; font-size: 14px; font-weight: 700; }
+  .ok { background: #dff0dd; color: #1e6b1e; }
+  .bad { background: #fbe3e3; color: #a11; }
+  .warn { background: #fdf3d0; color: #7a5b00; }
+  .muted { color: #666; font-size: 13px; }
+  .stat { font-size: 15px; margin: 4px 0; }
+  .stat b { font-size: 18px; }
+  button { font-family: inherit; font-size: 16px; font-weight: 700; border: 0; border-radius: 12px; padding: 12px 18px; cursor: pointer; min-height: 48px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .btn-main { background: #e07856; color: #fff; }
+  .btn-ghost { background: #eee9df; color: #333; }
+  .btn-danger { background: #c0392b; color: #fff; }
+  .btn-green { background: #2e7d32; color: #fff; }
+  input, textarea { font-family: inherit; font-size: 16px; width: 100%; border: 1px solid #ccc; border-radius: 10px; padding: 10px 12px; margin: 4px 0 10px; background: #fff; color: #222; }
+  textarea { min-height: 90px; resize: vertical; }
+  label { font-weight: 700; font-size: 14px; }
+  .err { display: none; background: #fbe3e3; color: #a11; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-weight: 700; }
+  .note { background: #fdf3d0; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 8px 0; }
+  .chat { border: 1px solid #e3ddd0; border-radius: 10px; padding: 10px; min-height: 140px; max-height: 320px; overflow-y: auto; background: #fbf9f5; margin-bottom: 8px; }
+  .msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; margin: 6px 0; white-space: pre-wrap; word-break: break-word; font-size: 15px; line-height: 1.5; }
+  .msg.me { background: #dcf8c6; margin-right: auto; margin-left: 0; }
+  .msg.bot { background: #fff; border: 1px solid #e3ddd0; }
+  .msg.in { background: #fff; border: 1px solid #e3ddd0; }
+  .msg.out { background: #dcf8c6; margin-right: auto; margin-left: 0; }
+  .conv { border: 1px solid #e3ddd0; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
+  .conv .head { font-weight: 700; font-size: 15px; }
+  .conv .msgs { display: none; margin-top: 8px; }
+  .conv.open .msgs { display: block; }
+  .receipt { border: 1px dashed #c9a227; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: #fffdf0; }
+  .book-row { display: flex; gap: 8px; align-items: center; }
+  .book-row .t { flex: 1; font-size: 15px; }
+  .book-row input { width: 90px; text-align: center; margin: 4px 0; }
+  .small { font-size: 13px; color: #666; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 لوحة تحكم بوت المتجر</h1>
+  <p class="sub">متجر د. صلاح زعرب — كل شي من هون: جرّب البوت، شوف الزباين، وقّفه، ودرّبه</p>
+  <div class="err" id="errBox"></div>
+
+  <!-- الحالة -->
+  <section>
+    <h2>📊 الحالة</h2>
+    <div id="statusBox"><p class="muted">عم بجيب الحالة…</p></div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn-ghost" onclick="loadStatus()">🔄 تحديث الحالة</button>
+    </div>
+  </section>
+
+  <!-- محادثة اختبار -->
+  <section>
+    <h2>💬 احكِ مع البوت وجرّبه</h2>
+    <p class="muted">اكتب رسالة كأنك زبون — البوت بيرد عليك هون بس، وما بيوصل شي لواتساب.</p>
+    <div class="chat" id="chatBox"></div>
+    <div class="row">
+      <input id="chatInput" type="text" placeholder="اكتب رسالتك… (مثال: مرحبا)" style="flex:1;margin:0" onkeydown="if(event.key==='Enter')sendTest()">
+      <button class="btn-main" onclick="sendTest()">إرسال</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn-ghost" onclick="newTestChat()">🆕 محادثة جديدة</button>
+    </div>
+  </section>
+
+  <!-- المحادثات -->
+  <section>
+    <h2>👥 محادثات الزباين</h2>
+    <p class="muted">الأرقام ظاهرة بآخر 4 أرقام بس — حماية لخصوصية الزباين.</p>
+    <div id="convBox"><p class="muted">عم بجيب المحادثات…</p></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn-ghost" onclick="loadConversations()">🔄 تحديث المحادثات</button>
+    </div>
+  </section>
+
+  <!-- الإيصالات -->
+  <section>
+    <h2>🧾 الإيصالات (صور الوصل)</h2>
+    <div class="note">الإيصالات اللي وصلت — التأكيد اليدوي للدفع من عندك: البوت بيسجّل وصول الصورة بس، وإنت بتتأكد من الوصل وبتبعت الكتاب.</div>
+    <div id="receiptBox"><p class="muted">عم بجيب الإيصالات…</p></div>
+  </section>
+
+  <!-- التحكم -->
+  <section>
+    <h2>⏸️ التحكم بالبوت</h2>
+    <div class="row">
+      <button class="btn-ghost" id="pauseBtn" onclick="pauseBot()">⏸️ إيقاف مؤقت</button>
+      <button class="btn-green" id="resumeBtn" onclick="resumeBot()">▶️ استئناف</button>
+    </div>
+    <p class="muted">الإيقاف المؤقت: البوت بيسجّل رسايل الزباين بس، وما بيرد على حدا — لحد ما تضغط استئناف.</p>
+    <div class="row">
+      <button class="btn-danger" id="stopBtn" onclick="stopBot()">⛔ إيقاف كامل</button>
+    </div>
+    <p class="muted">الإيقاف الكامل: بيفصل البوت عن واتساب نهائياً. لإرجاعه بيلزم ربط جديد بكود من صفحة الربط.</p>
+    <p class="small" id="ctrlMsg"></p>
+  </section>
+
+  <!-- التدريب -->
+  <section>
+    <h2>🎓 درّب البوت — غيّر كلامه</h2>
+    <p class="muted">غيّر الكلام هون واحفظ — بيتطبق فوراً على البوت، وبيضل محفوظ.</p>
+    <div id="trainBox"><p class="muted">عم بجيب إعدادات البوت…</p></div>
+  </section>
+</div>
+
+<script>
+const API = 'https://whatsapp-web-bot-yzwi.onrender.com';
+let testSessionId = 'panel-' + Math.random().toString(36).slice(2, 10);
+let loadedConfig = null;
+
+function showErr(msg) {
+  const b = document.getElementById('errBox');
+  b.style.display = 'block';
+  b.textContent = msg;
+}
+function hideErr() { document.getElementById('errBox').style.display = 'none'; }
+
+async function api(path, opts) {
+  const res = await fetch(API + path, opts);
+  let body = null;
+  try { body = await res.json(); } catch (e) { body = null; }
+  if (!res.ok) throw new Error((body && body.error) || ('خطأ ' + res.status));
+  return body;
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function fmtTime(t) {
+  try { return new Date(t).toLocaleString('ar', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
+  catch (e) { return String(t || ''); }
+}
+function fmtUptime(sec) {
+  sec = Number(sec) || 0;
+  if (sec < 60) return sec + ' ثانية';
+  if (sec < 3600) return Math.floor(sec / 60) + ' دقيقة';
+  return Math.floor(sec / 3600) + ' ساعة و ' + Math.floor((sec % 3600) / 60) + ' دقيقة';
+}
+
+// ── الحالة ──
+async function loadStatus() {
+  try {
+    hideErr();
+    const s = await api('/bot-state');
+    document.getElementById('statusBox').innerHTML =
+      '<div class="row">' +
+        (s.connected
+          ? '<span class="pill ok">✅ متصل بواتساب</span>'
+          : '<span class="pill bad">❌ مش متصل</span>') +
+        (s.paused
+          ? '<span class="pill warn">⏸️ موقوف مؤقتاً</span>'
+          : '<span class="pill ok">▶️ شغال وبيرد</span>') +
+      '</div>' +
+      '<p class="stat">⏱️ شغال من: <b>' + esc(fmtUptime(s.uptimeSec)) + '</b></p>' +
+      '<p class="stat">💬 رسايل اليوم: <b>' + (s.messagesToday == null ? '—' : esc(s.messagesToday)) + '</b></p>' +
+      '<p class="small">الحالة: ' + esc(s.state || '') + '</p>';
+    document.getElementById('pauseBtn').disabled = !!s.paused;
+    document.getElementById('resumeBtn').disabled = !s.paused;
+  } catch (e) {
+    document.getElementById('statusBox').innerHTML = '<p class="muted">ما قدرت أجيب الحالة — الخدمة مش واصلة. تأكد من النت وحاول مجدداً.</p>';
+    showErr('الخدمة مش واصلة: ' + e.message);
+  }
+}
+
+// ── محادثة الاختبار ──
+function addChatMsg(text, who) {
+  const box = document.getElementById('chatBox');
+  const d = document.createElement('div');
+  d.className = 'msg ' + who;
+  d.textContent = text;
+  box.appendChild(d);
+  box.scrollTop = box.scrollHeight;
+}
+async function sendTest() {
+  const inp = document.getElementById('chatInput');
+  const text = inp.value.trim();
+  if (!text) return;
+  hideErr();
+  addChatMsg(text, 'me');
+  inp.value = '';
+  addChatMsg('…عم بكتب', 'bot');
+  try {
+    const r = await api('/test-chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, sessionId: testSessionId })
+    });
+    const box = document.getElementById('chatBox');
+    box.removeChild(box.lastChild);
+    addChatMsg(r.reply, 'bot');
+  } catch (e) {
+    const box = document.getElementById('chatBox');
+    box.removeChild(box.lastChild);
+    addChatMsg('⚠️ ما قدرت أوصل للبوت — ' + e.message, 'bot');
+    showErr('محادثة الاختبار مش واصلة: ' + e.message);
+  }
+}
+function newTestChat() {
+  testSessionId = 'panel-' + Math.random().toString(36).slice(2, 10);
+  document.getElementById('chatBox').innerHTML = '';
+  addChatMsg('محادثة جديدة — اكتب «مرحبا» وجرّب 👇', 'bot');
+}
+
+// ── المحادثات والإيصالات ──
+async function loadConversations() {
+  try {
+    hideErr();
+    const data = await api('/conversations');
+    const convs = data.conversations || [];
+    const box = document.getElementById('convBox');
+    const rbox = document.getElementById('receiptBox');
+    if (!convs.length) {
+      box.innerHTML = '<p class="muted">ما في محادثات بعد — أول ما زبون يحكي مع البوت بتظهر هون.</p>';
+      rbox.innerHTML = '<p class="muted">ما وصل أي إيصال بعد.</p>';
+      return;
+    }
+    let html = '';
+    let receipts = '';
+    let receiptCount = 0;
+    convs.forEach((c, i) => {
+      const last = c.messages[c.messages.length - 1];
+      html += '<div class="conv" onclick="this.classList.toggle(\'open\')">' +
+        '<div class="head">•••• ' + esc(c.senderMask) + ' — ' + esc(c.messageCount) + ' رسالة</div>' +
+        '<div class="small">آخر رسالة: ' + esc(fmtTime(c.lastMessageAt)) + '</div>' +
+        '<div class="msgs">' +
+        c.messages.map(m =>
+          '<div class="msg ' + (m.direction === 'in' ? 'in' : 'out') + '">' +
+          (m.type === 'image' ? '📷 إيصال — صورة وصل (بانتظار تأكيدك)<br>' : '') +
+          esc(m.text) + '<br><span class="small">' + esc(fmtTime(m.createdAt)) + (m.direction === 'in' ? ' — الزبون' : ' — البوت') + '</span></div>'
+        ).join('') +
+        '</div></div>';
+      c.messages.forEach(m => {
+        if (m.type === 'image') {
+          receiptCount++;
+          receipts += '<div class="receipt">📷 إيصال من •••• ' + esc(c.senderMask) + ' — ' + esc(fmtTime(m.createdAt)) + '<br><span class="small">صورة وصل دفع — تأكد منها يدوياً قبل ما تبعت الكتاب.</span></div>';
+        }
+      });
+    });
+    box.innerHTML = html;
+    rbox.innerHTML = receiptCount
+      ? '<p class="stat">عدد الإيصالات: <b>' + receiptCount + '</b></p>' + receipts
+      : '<p class="muted">ما وصل أي إيصال بعد.</p>';
+  } catch (e) {
+    document.getElementById('convBox').innerHTML = '<p class="muted">ما قدرت أجيب المحادثات — الخدمة مش واصلة.</p>';
+    document.getElementById('receiptBox').innerHTML = '<p class="muted">ما قدرت أجيب الإيصالات.</p>';
+    showErr('المحادثات مش واصلة: ' + e.message);
+  }
+}
+
+// ── التحكم ──
+async function pauseBot() {
+  try {
+    hideErr();
+    const r = await api('/pause', { method: 'POST' });
+    document.getElementById('ctrlMsg').textContent = '⏸️ البوت موقوف مؤقتاً هلأ — بيسجّل الرسايل بس وما بيرد.' + (r.persisted ? '' : ' (ملاحظة: ما انحفظ الإيقاف بقاعدة البيانات)');
+    loadStatus();
+  } catch (e) { showErr('ما قدرت أوقف البوت: ' + e.message); }
+}
+async function resumeBot() {
+  try {
+    hideErr();
+    await api('/resume', { method: 'POST' });
+    document.getElementById('ctrlMsg').textContent = '▶️ البوت رجع يرد على الزباين.';
+    loadStatus();
+  } catch (e) { showErr('ما قدرت أستأنف البوت: ' + e.message); }
+}
+let stopArmed = false;
+async function stopBot() {
+  const btn = document.getElementById('stopBtn');
+  if (!stopArmed) {
+    stopArmed = true;
+    btn.textContent = '⚠️ متأكد؟ اضغط تاني للإيقاف الكامل';
+    setTimeout(() => { stopArmed = false; btn.textContent = '⛔ إيقاف كامل'; }, 8000);
+    return;
+  }
+  stopArmed = false;
+  btn.textContent = '⛔ إيقاف كامل';
+  try {
+    hideErr();
+    const r = await api('/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true })
+    });
+    document.getElementById('ctrlMsg').textContent = '⛔ ' + (r.message || 'البوت توقف كاملاً.');
+    loadStatus();
+  } catch (e) { showErr('ما قدرت أوقف البوت: ' + e.message); }
+}
+
+// ── التدريب ──
+async function loadTrain() {
+  try {
+    hideErr();
+    const cfg = await api('/config');
+    loadedConfig = cfg.replies || {};
+    const r = loadedConfig;
+    const books = Array.isArray(r.books) ? r.books : [];
+    let html = '';
+    html += '<label>الترحيب (أول رسالة للزبون)</label>';
+    html += '<textarea id="f-greeting">' + esc(r.greeting || '') + '</textarea>';
+    html += '<label>الرد لما البوت ما يفهم الرسالة</label>';
+    html += '<textarea id="f-fallback">' + esc((r.replies && r.replies.fallback) || '') + '</textarea>';
+    html += '<label>أسعار الكتب (شيكل)</label>';
+    books.forEach((b, i) => {
+      html += '<div class="book-row"><span class="t">' + esc(b.title) + '</span>' +
+        '<input type="number" min="1" step="0.1" id="f-price-' + i + '" value="' + esc(b.price) + '"></div>';
+    });
+    html += '<label>كود الكوبون</label>';
+    html += '<input type="text" id="f-coupon-code" value="' + esc(r.coupon_code || 'SALAH') + '">';
+    html += '<label>نسبة الخصم %</label>';
+    html += '<input type="number" min="0" max="100" id="f-coupon-pct" value="' + esc(r.coupon_percent == null ? 20 : r.coupon_percent) + '">';
+    html += '<label>تاريخ انتهاء المسابقة</label>';
+    html += '<input type="text" id="f-contest" value="' + esc(r.contest_end || '') + '">';
+    html += '<div class="row"><button class="btn-main" onclick="saveTrain()">💾 احفظ التغييرات</button></div>';
+    html += '<p class="small" id="trainMsg">التغييرات بتتطبق فوراً على البوت، وبتضل محفوظة.</p>';
+    document.getElementById('trainBox').innerHTML = html;
+  } catch (e) {
+    document.getElementById('trainBox').innerHTML = '<p class="muted">ما قدرت أجيب إعدادات البوت — الخدمة مش واصلة.</p>';
+    showErr('إعدادات التدريب مش واصلة: ' + e.message);
+  }
+}
+async function saveTrain() {
+  try {
+    hideErr();
+    const r = JSON.parse(JSON.stringify(loadedConfig));
+    r.greeting = document.getElementById('f-greeting').value;
+    r.replies = r.replies || {};
+    r.replies.fallback = document.getElementById('f-fallback').value;
+    (r.books || []).forEach((b, i) => {
+      const v = parseFloat(document.getElementById('f-price-' + i).value);
+      if (Number.isFinite(v) && v > 0) b.price = v;
+    });
+    r.coupon_code = document.getElementById('f-coupon-code').value.trim() || 'SALAH';
+    r.coupon_percent = parseFloat(document.getElementById('f-coupon-pct').value);
+    r.contest_end = document.getElementById('f-contest').value.trim();
+    const res = await api('/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ replies: r })
+    });
+    loadedConfig = r;
+    document.getElementById('trainMsg').textContent =
+      '✅ انحفظ واتطبق فوراً.' + (res.persisted ? '' : ' (ملاحظة: ما انحفظ بقاعدة البيانات — بيرجع للقديم بعد إعادة التشغيل)');
+  } catch (e) {
+    document.getElementById('trainMsg').textContent = '❌ ما انحفظ: ' + e.message;
+    showErr('ما قدرت أحفظ التدريب: ' + e.message);
+  }
+}
+
+// ── البداية ──
+loadStatus();
+loadConversations();
+loadTrain();
+newTestChat();
+setInterval(loadStatus, 30000);
+</script>
+</body>
+</html>

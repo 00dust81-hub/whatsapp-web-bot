@@ -35,6 +35,116 @@ const {
 
 const REPLIES = JSON.parse(fs.readFileSync(path.join(__dirname, 'replies.json'), 'utf8'));
 
+// ── الردود الفعّالة (v1.2.0 — لوحة التحكم) ─────────────────────────────
+// ACTIVE = الردود اللي البوت بيستخدمها هلأ: بتبدأ من replies.json، ولو في
+// نسخة محفوظة بجدول bot_settings (Supabase) بتتغلّب عليها. D = القيم
+// المشتقة منها (الكتب، الأسعار المسموحة، النصوص بعد التعبئة...).
+// applyReplies بتبدّل الردود فوراً بالذاكرة؛ loadSettings بتقراها من
+// Supabase عند الإقلاع وكل 60 ثانية؛ POST /reload بيفرض قراءة فورية.
+let ACTIVE = REPLIES;
+let paused = false; // إيقاف مؤقت: الرسايل بتتسجّل بس ما بينرد عليها
+
+function derive(r) {
+  const books = Array.isArray(r.books) ? r.books : [];
+  const storeUrl = r.store_url || '';
+  const payNumber = r.pay_number || '';
+  const contestEnd = r.contest_end || '';
+  const couponCode = typeof r.coupon_code === 'string' && r.coupon_code.trim() ? r.coupon_code.trim() : 'SALAH';
+  const couponPercent = typeof r.coupon_percent === 'number' && Number.isFinite(r.coupon_percent) ? r.coupon_percent : 20;
+  const discounted = books.map((b) => Math.round(b.price * (1 - couponPercent / 100) * 10) / 10);
+  const validPrices = [...new Set([...books.map((b) => b.price), ...discounted])];
+  const fill2 = (tpl) => String(tpl || '')
+    .replaceAll('{store_url}', storeUrl)
+    .replaceAll('{pay_number}', payNumber)
+    .replaceAll('{contest_end}', contestEnd);
+  return {
+    replies: r, books, storeUrl, payNumber, contestEnd, couponCode, couponPercent,
+    validPrices,
+    bookList: fill2(r.replies && r.replies.book_list_intro) + '\n' +
+      books.map((b) => `${b.n}. ${b.title} — ${b.price} شيكل`).join('\n') +
+      `\n\nالمتجر: ${storeUrl}`,
+    buySteps: fill2(r.replies && r.replies.buy_steps),
+    contestText: fill2(r.replies && r.replies.contest),
+    hoursText: (r.replies && r.replies.hours) || '',
+    couponText: fill2(r.replies && r.replies.coupon),
+    fallbackText: fill2(r.replies && r.replies.fallback),
+    greetingText: r.greeting || '',
+    maxReplyChars: (r.ai && r.ai.max_reply_chars) || 600,
+    systemPrompt: (r.ai && r.ai.system_prompt) || '',
+    facts: (r.ai && r.ai.facts) || '',
+    timeoutMs: (r.ai && r.ai.timeout_ms) || 25000,
+  };
+}
+
+let D = derive(ACTIVE);
+
+// بيعيد توليد حقائق الذكاء الاصطناعي من الكتب والأسعار الحالية (عشان
+// الأسعار بـ ai.facts تضل مطابقة لـ books — نفس قاعدة الـ README).
+// وبيحدّث سطر المثال بنص الكوبون إذا كان بالصيغة المعروفة.
+function syncFacts(r) {
+  const books = Array.isArray(r.books) ? r.books : [];
+  const couponCode = typeof r.coupon_code === 'string' && r.coupon_code.trim() ? r.coupon_code.trim() : 'SALAH';
+  const couponPercent = typeof r.coupon_percent === 'number' && Number.isFinite(r.coupon_percent) ? r.coupon_percent : 20;
+  const lines = books.map((b) => `${b.n}. ${b.title} — ${b.price} شيكل`).join('\n');
+  r.ai = r.ai || {};
+  r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، ثم إرسال صورة وصل الدفع على الواتساب، ويتم التحقق وإرسال الكتاب.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nالرد على مدار الساعة (24/7).`;
+  if (r.replies && typeof r.replies.coupon === 'string') {
+    // حدّث كود الكوبون ونسبة الخصم بالنص إذا كانوا بالصيغة المعروفة
+    r.replies.coupon = r.replies.coupon
+      .replace(/كوبون الخصم: \S+/, `كوبون الخصم: ${couponCode}`)
+      .replace(/خصم \d+%/, `خصم ${couponPercent}%`);
+    // حدّث سطر المثال (كتاب 1 + سعره بعد الخصم) إذا كان بالصيغة المعروفة
+    const b1 = books[0];
+    if (b1) {
+      const disc = Math.round(b1.price * (1 - couponPercent / 100) * 10) / 10;
+      const exRe = /مثال: كتاب «[^»]+» سعره [\d.,]+ شيكل، مع الكوبون بيصير [\d.,]+ شيكل\./;
+      if (exRe.test(r.replies.coupon)) {
+        r.replies.coupon = r.replies.coupon.replace(
+          exRe,
+          `مثال: كتاب «${b1.title}» سعره ${b1.price} شيكل، مع الكوبون بيصير ${disc} شيكل.`
+        );
+      }
+    }
+  }
+  return r;
+}
+
+function validateReplies(r) {
+  const bad = (msg) => { const e = new Error(msg); e.status = 400; e.code = 'invalid_config'; return e; };
+  if (!r || typeof r !== 'object' || Array.isArray(r)) throw bad('الردود لازم تكون كائن (object) — ابعت {replies: {...}}.');
+  if (typeof r.greeting !== 'string' || !r.greeting.trim()) throw bad('الترحيب (greeting) مطلوب وما بيصير يكون فاضي.');
+  if (!Array.isArray(r.books) || r.books.length === 0) throw bad('الكتب (books) لازم تكون قائمة فيها كتاب واحد على الأقل.');
+  for (const b of r.books) {
+    if (!b || typeof b.title !== 'string' || !b.title.trim()) throw bad('كل كتاب لازم يكون إلو عنوان (title).');
+    if (typeof b.price !== 'number' || !Number.isFinite(b.price) || b.price <= 0) throw bad(`سعر كتاب «${(b && b.title) || '?'}» لازم يكون رقم أكبر من صفر.`);
+  }
+  if (!r.replies || typeof r.replies.fallback !== 'string' || !r.replies.fallback.trim()) throw bad('الرد الاحتياطي (replies.fallback) مطلوب وما بيصير يكون فاضي.');
+  if (r.coupon_percent !== undefined && (typeof r.coupon_percent !== 'number' || r.coupon_percent < 0 || r.coupon_percent > 100)) throw bad('نسبة الكوبون (coupon_percent) لازم تكون رقم بين 0 و 100.');
+  return true;
+}
+
+// دمج ردود جديدة فوق الحالية (الكائنات بتندمج، القوائم والنصوص بتتبدّل)،
+// بعدين تحقق + مزامنة حقائق + تفعيل فوراً. بيرجع الردود الفعّالة.
+function applyReplies(incoming) {
+  const merged = JSON.parse(JSON.stringify(ACTIVE));
+  for (const [k, v] of Object.entries(incoming || {})) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && merged[k] && typeof merged[k] === 'object' && !Array.isArray(merged[k])) {
+      merged[k] = { ...merged[k], ...v };
+    } else {
+      merged[k] = v;
+    }
+  }
+  validateReplies(merged);
+  syncFacts(merged);
+  ACTIVE = merged;
+  D = derive(ACTIVE);
+  return ACTIVE;
+}
+
+function getActiveReplies() { return ACTIVE; }
+function getDerived() { return D; }
+function isPaused() { return paused; }
+
 const app = express();
 app.use(express.json({ limit: '64kb' }));
 
@@ -48,11 +158,6 @@ const QR_FILE = path.join(__dirname, process.env.WA_QR_FILE || 'qr.png');
 const CODE_TTL_SECONDS = 600; // 10 minutes — matches the SQL expiry
 const CODE_TEXT = (code) =>
   `رمز الدخول إلى متجر د. صلاح زعرب هو ${code}. صالح لمدة 10 دقائق. لا تشاركه مع أحد.`;
-
-const STORE_URL = REPLIES.store_url;
-const PAY_NUMBER = REPLIES.pay_number;
-const CONTEST_END = REPLIES.contest_end;
-const BOOKS = REPLIES.books;
 
 // ── CORS: the store (GitHub Pages / Netlify) calls this from the browser ─
 app.use((req, res, next) => {
@@ -68,36 +173,25 @@ app.use((req, res, next) => {
 // عقل البوت — منقول كما هو من whatsapp-bot/server.js
 // ══════════════════════════════════════════════════════════════════════
 
-const VALID_PRICES = [...new Set(BOOKS.flatMap((b) => [b.price, Math.round(b.price * 0.8 * 10) / 10]))];
-
+// (v1.2.0) كل القيم تحت بتتقرا من D — الردود الفعّالة — عشان التعديل من
+// لوحة التحكم (POST /config) يشتغل فوراً بدون إعادة نشر.
 function fill(tpl) {
-  return tpl
-    .replaceAll('{store_url}', STORE_URL)
-    .replaceAll('{pay_number}', PAY_NUMBER)
-    .replaceAll('{contest_end}', CONTEST_END);
+  return String(tpl || '')
+    .replaceAll('{store_url}', D.storeUrl)
+    .replaceAll('{pay_number}', D.payNumber)
+    .replaceAll('{contest_end}', D.contestEnd);
 }
 function bookDetail(book) {
-  return fill(REPLIES.replies.book_detail)
+  return fill(D.replies.replies.book_detail)
     .replaceAll('{title}', book.title)
     .replaceAll('{price}', String(book.price));
 }
 
-const BOOK_LIST =
-  fill(REPLIES.replies.book_list_intro) +
-  '\n' +
-  BOOKS.map((b) => `${b.n}. ${b.title} — ${b.price} شيكل`).join('\n') +
-  `\n\nالمتجر: ${STORE_URL}`;
-const BUY_STEPS = fill(REPLIES.replies.buy_steps);
-const CONTEST_TEXT = fill(REPLIES.replies.contest);
-const HOURS_TEXT = REPLIES.replies.hours;
-const COUPON_TEXT = fill(REPLIES.replies.coupon);
-const FALLBACK_TEXT = fill(REPLIES.replies.fallback);
-const GREETING_TEXT = REPLIES.greeting;
-
 const sessions = new Map();
-function getSession(sender) {
-  if (!sessions.has(sender)) sessions.set(sender, { state: 'idle', greeted: false });
-  return sessions.get(sender);
+const testSessions = new Map(); // جلسات محادثة الاختبار من لوحة التحكم (ما بتمس واتساب)
+function getSession(sender, store = sessions) {
+  if (!store.has(sender)) store.set(sender, { state: 'idle', greeted: false });
+  return store.get(sender);
 }
 
 function normalize(text) {
@@ -116,8 +210,8 @@ function aiGuard(reply) {
   if (!reply || typeof reply !== 'string') return null;
   let text = reply.replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
   if (!text) return null;
-  if (text.length > REPLIES.ai.max_reply_chars) {
-    text = text.slice(0, REPLIES.ai.max_reply_chars);
+  if (text.length > D.maxReplyChars) {
+    text = text.slice(0, D.maxReplyChars);
     const cut = text.lastIndexOf(' ');
     if (cut > 100) text = text.slice(0, cut);
     text = text.trim() + '…';
@@ -125,23 +219,23 @@ function aiGuard(reply) {
   const priceRe = /(\d+(?:[.,]\d+)?)\s*(شيكل|شيقل|₪)/g;
   let m;
   while ((m = priceRe.exec(text))) {
-    if (!VALID_PRICES.includes(parseFloat(m[1].replace(',', '.')))) return null;
+    if (!D.validPrices.includes(parseFloat(m[1].replace(',', '.')))) return null;
   }
   const pctRe = /(\d+)\s*%/g;
   while ((m = pctRe.exec(text))) {
-    if (Number(m[1]) !== 20) return null;
+    if (Number(m[1]) !== D.couponPercent) return null;
   }
   return text;
 }
 
 async function askAI(userText) {
   const prompt =
-    REPLIES.ai.system_prompt.replace('{facts}', REPLIES.ai.facts) +
+    D.systemPrompt.replace('{facts}', D.facts) +
     '\n\nرسالة الزبون: ' +
     userText +
     '\n\nردك:';
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REPLIES.ai.timeout_ms);
+  const timer = setTimeout(() => controller.abort(), D.timeoutMs);
   try {
     const res = await fetch(
       'https://text.pollinations.ai/' + encodeURIComponent(prompt),
@@ -156,18 +250,19 @@ async function askAI(userText) {
   }
 }
 
-// يرجّع الرد العربي حسب رسالة الزبون، وحالة جلسته (async بسبب الذكاء الاصطناعي)
-async function buildReply(rawText, sender) {
-  const session = getSession(sender);
+// يرجّع الرد العربي حسب رسالة الزبون، وحالة جلسته (async بسبب الذكاء الاصطناعي).
+// store = خزن الجلسات (الافتراضي جلسات واتساب؛ محادثة الاختبار بتستخدم خزن خاص).
+async function buildReply(rawText, sender, store = sessions) {
+  const session = getSession(sender, store);
   const text = normalize(rawText);
 
   if (/^[1-7]$/.test(text)) {
-    const book = BOOKS[Number(text) - 1];
+    const book = D.books[Number(text) - 1];
     session.state = 'idle';
     return bookDetail(book);
   }
 
-  const named = BOOKS.find(
+  const named = D.books.find(
     (b) => text && text.length >= 4 && (text.includes(normalize(b.title)) || normalize(b.title).includes(text))
   );
   if (named) {
@@ -177,52 +272,52 @@ async function buildReply(rawText, sender) {
 
   if (/(وصل|اثبات|دفعت|حولت|حوّلت|تم الدفع|صوره|صورة)/.test(text)) {
     session.state = 'awaiting_receipt';
-    return fill(REPLIES.replies.receipt_ack);
+    return fill(D.replies.replies.receipt_ack);
   }
 
   if (/(كوبون|خصم|كود خصم|تخفيض|coupon)/.test(text)) {
     session.state = 'idle';
-    return COUPON_TEXT;
+    return D.couponText;
   }
 
   if (/(كتب|قائمه|اسعار|الاسعار|كم سعر|بكم|سعر)/.test(text)) {
     session.state = 'awaiting_book';
-    return BOOK_LIST + '\n\n' + fill(REPLIES.replies.book_list_suffix);
+    return D.bookList + '\n\n' + fill(D.replies.replies.book_list_suffix);
   }
 
   if (/(اشتري|شراء|اطلب|طلب|ادفع|الدفع|كيف ادفع|طريقه الدفع|حساب|محفظه)/.test(text)) {
     session.state = 'idle';
-    return BUY_STEPS;
+    return D.buySteps;
   }
 
   if (/(رابط|الموقع|المتجر|لينك|link|موقعكم)/.test(text)) {
-    return fill(REPLIES.replies.store_link);
+    return fill(D.replies.replies.store_link);
   }
 
   if (/(مسابقه|مسابقة|اربح|100 دولار|جائزه|هديه)/.test(text)) {
-    return CONTEST_TEXT;
+    return D.contestText;
   }
 
   if (/(ساعات|دوام|متى|اوقات|بترد|بتفتح|بتسكر)/.test(text)) {
-    return HOURS_TEXT;
+    return D.hoursText;
   }
 
   if (/(سلام|مرحبا|هلا|اهلا|صباح|مساء|هاي|hello|hi\b)/.test(text) || text === '') {
     session.state = 'idle';
     if (!session.greeted) {
       session.greeted = true;
-      return GREETING_TEXT;
+      return D.greetingText;
     }
-    return (await askAI(rawText)) || FALLBACK_TEXT;
+    return (await askAI(rawText)) || D.fallbackText;
   }
 
-  return (await askAI(rawText)) || FALLBACK_TEXT;
+  return (await askAI(rawText)) || D.fallbackText;
 }
 
 // رد مهذب على الرسائل غير النصية (صور، صوتيات، ملصقات...)
 function buildNonTextReply(type) {
-  if (type === 'image') return REPLIES.non_text.image;
-  return REPLIES.non_text.other;
+  if (type === 'image') return D.replies.non_text.image;
+  return D.replies.non_text.other;
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -288,6 +383,123 @@ function sendError(res, err) {
   const code = (err && err.code) || 'internal_error';
   const message = (err && err.message) || 'حدث خطأ غير متوقع — أعد المحاولة.';
   return res.status(status).json({ ok: false, reason: code, error: message });
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// لوحة التحكم (v1.2.0) — تسجيل المحادثات + إعدادات البوت (Supabase)
+// ══════════════════════════════════════════════════════════════════════
+
+// ترويسات PostgREST بالمفتاح العام (نفس نمط supabaseRpc)
+function sbHeaders(extra) {
+  return {
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+    'Content-Type': 'application/json',
+    ...(extra || {}),
+  };
+}
+function sbConfigured() {
+  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+}
+
+// آخر 4 أرقام من رقم الزبون بس — الرقم الكامل ما بينحفظ ولا بينرجع أبداً.
+function maskJid(jid) {
+  const digits = String(jid || '').split('@')[0].replace(/\D/g, '');
+  return digits.slice(-4) || '????';
+}
+
+// تسجيل رسالة بجدول bot_messages — نار وانسى: ما بيوقف الرد أبداً،
+// وأي فشل بصير بصمت (الكونسول بس). بيرجع Promise عشان الاختبارات تقدر تستناه.
+function logBotMessage(senderMask, direction, type, text) {
+  if (!sbConfigured()) return Promise.resolve(false);
+  return fetch(`${SUPABASE_URL}/rest/v1/bot_messages`, {
+    method: 'POST',
+    headers: sbHeaders({ Prefer: 'return=minimal' }),
+    body: JSON.stringify([{
+      sender_mask: String(senderMask || '????').slice(-4),
+      direction, type,
+      text: String(text || '').slice(0, 2000),
+    }]),
+  }).then((res) => res.ok).catch((err) => {
+    console.error('[panel] log failed:', err && err.message);
+    return false;
+  });
+}
+
+// قراءة إعدادات البوت من bot_settings (صف id=1): paused + replies.
+// عند الإقلاع وكل 60 ثانية و POST /reload. أي فشل بيخلّي القيم الحالية.
+async function loadSettings() {
+  if (!sbConfigured()) return { ok: false, reason: 'service_not_configured' };
+  let res;
+  try {
+    res = await fetch(`${SUPABASE_URL}/rest/v1/bot_settings?id=eq.1&select=paused,replies`, { headers: sbHeaders() });
+  } catch {
+    return { ok: false, reason: 'db_unreachable' };
+  }
+  if (!res.ok) return { ok: false, reason: 'db_error' };
+  let rows = null;
+  try { rows = await res.json(); } catch { rows = null; }
+  const row = Array.isArray(rows) ? rows[0] : null;
+  if (!row) return { ok: true, empty: true };
+  paused = !!row.paused;
+  if (row.replies && typeof row.replies === 'object') {
+    try {
+      applyReplies(row.replies);
+    } catch (err) {
+      console.error('[settings] stored replies invalid, keeping current:', err && err.message);
+    }
+  }
+  return { ok: true };
+}
+
+// حفظ إعدادات (upsert على صف id=1). بيرجع true إذا انحفظ، false إذا فشل.
+async function saveSettings(patch) {
+  if (!sbConfigured()) return false;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_settings?on_conflict=id`, {
+      method: 'POST',
+      headers: sbHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+      body: JSON.stringify([{ id: 1, ...patch, updated_at: new Date().toISOString() }]),
+    });
+    if (!res.ok) {
+      console.error('[settings] save failed:', res.status);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[settings] save failed:', err && err.message);
+    return false;
+  }
+}
+
+// قراءة آخر رسايل bot_messages (الأحدث أولاً) — للوحة التحكم.
+async function fetchBotMessages(limit = 200) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_messages?select=sender_mask,direction,type,text,created_at&order=created_at.desc&limit=${limit}`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة المحادثات من قاعدة البيانات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
+// عدد رسايل اليوم (من بداية اليوم UTC) — من ترويسة Content-Range.
+async function countMessagesToday() {
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/bot_messages?select=id&created_at=gte.${dayStart.toISOString()}&limit=1`,
+      { headers: sbHeaders({ Prefer: 'count=exact' }) }
+    );
+    if (!res.ok) return null;
+    const range = res.headers && res.headers.get ? res.headers.get('content-range') : null;
+    if (!range) return null;
+    const total = Number(String(range).split('/')[1]);
+    return Number.isFinite(total) ? total : null;
+  } catch {
+    return null;
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -516,7 +728,10 @@ async function startWhatsApp() {
   });
 }
 
-// توجيه رسالة واردة واحدة للعقل، والرد عليها
+// توجيه رسالة واردة واحدة للعقل، والرد عليها.
+// (v1.2.0) كل رسالة واردة وكل رد بيتسجّلوا بجدول bot_messages (آخر 4 أرقام
+// من رقم الزبون بس) — نار وانسى، التسجيل ما بيوقف الرد أبداً.
+// إذا البوت موقوف مؤقتاً (paused): الرسالة بتتسجّل بس، وما بينرد عليها.
 async function handleIncoming(msg) {
   const key = msg.key || {};
   if (key.fromMe) return;
@@ -528,23 +743,40 @@ async function handleIncoming(msg) {
   const text = m.conversation || m.extendedTextMessage?.text || '';
   const image = m.imageMessage;
   const caption = image?.caption || '';
+  const mask = maskJid(jid);
 
   if (text) {
+    logBotMessage(mask, 'in', 'text', text);
+    if (paused) return;
     const reply = await buildReply(text, jid);
     await sendWhatsApp(jid, reply);
+    logBotMessage(mask, 'out', 'text', reply);
     return;
   }
   if (image) {
+    logBotMessage(mask, 'in', 'image', '📷 صورة (إيصال محتمل)');
+    if (paused) return;
     if (caption) {
       const reply = await buildReply(caption, jid);
       await sendWhatsApp(jid, reply);
+      logBotMessage(mask, 'out', 'text', reply);
     } else {
-      await sendWhatsApp(jid, buildNonTextReply('image'));
+      const reply = buildNonTextReply('image');
+      await sendWhatsApp(jid, reply);
+      logBotMessage(mask, 'out', 'text', reply);
     }
     return;
   }
   if (m.audioMessage || m.videoMessage || m.stickerMessage || m.documentMessage) {
-    await sendWhatsApp(jid, buildNonTextReply('other'));
+    const label = m.audioMessage ? '🎤 رسالة صوتية'
+      : m.videoMessage ? '🎥 فيديو'
+      : m.stickerMessage ? 'ملصق'
+      : '📄 ملف';
+    logBotMessage(mask, 'in', 'other', label);
+    if (paused) return;
+    const reply = buildNonTextReply('other');
+    await sendWhatsApp(jid, reply);
+    logBotMessage(mask, 'out', 'text', reply);
   }
 }
 
@@ -684,6 +916,140 @@ app.post('/verify-code', async (req, res) => {
   }
 });
 
+// ══════════════════════════════════════════════════════════════════════
+// لوحة التحكم (v1.2.0) — محادثات، اختبار، إيقاف، تدريب
+// ══════════════════════════════════════════════════════════════════════
+
+// GET /conversations — آخر 100 رسالة، مجمّعة حسب الزبون (آخر 4 أرقام بس).
+app.get('/conversations', async (_req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  try {
+    const rows = await fetchBotMessages(200);
+    const byMask = new Map();
+    for (const r of rows) {
+      const mask = String(r.sender_mask || '????').slice(-4);
+      if (!byMask.has(mask)) byMask.set(mask, { senderMask: mask, lastMessageAt: r.created_at, messageCount: 0, messages: [] });
+      const c = byMask.get(mask);
+      c.messageCount += 1;
+      c.messages.unshift({ direction: r.direction, type: r.type, text: r.text, createdAt: r.created_at });
+    }
+    const conversations = [...byMask.values()].sort((a, b) => String(b.lastMessageAt).localeCompare(String(a.lastMessageAt)));
+    return res.json({ ok: true, conversations });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// POST /test-chat {text, sessionId} — احكِ مع البوت من لوحة التحكم.
+// بيستخدم نفس عقل الردود (buildReply) مع جلسة اختبار منفصلة — ما بيبعت
+// شي على واتساب، وما بيتسجّل بجدول المحادثات.
+app.post('/test-chat', async (req, res) => {
+  const text = String((req.body && req.body.text) || '').trim();
+  const sessionId = String((req.body && req.body.sessionId) || 'default').slice(0, 64) || 'default';
+  if (!text) {
+    return res.status(400).json({ ok: false, reason: 'empty_text', error: 'اكتب رسالة أولاً.' });
+  }
+  try {
+    const reply = await buildReply(text, `test:${sessionId}`, testSessions);
+    return res.json({ ok: true, reply });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// GET /config — الردود الفعّالة حالياً + حالة الإيقاف.
+app.get('/config', (_req, res) => {
+  return res.json({ ok: true, paused, replies: getActiveReplies() });
+});
+
+// POST /config {replies} — غيّر كلام البوت (تدريب). بيتحقق من الردود،
+// بيطبّقها فوراً بالذاكرة، وبيحفظها بـ bot_settings عشان تضل بعد إعادة التشغيل.
+app.post('/config', async (req, res) => {
+  const incoming = req.body && req.body.replies;
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+    return res.status(400).json({
+      ok: false,
+      reason: 'invalid_config',
+      error: 'الردود لازم تكون كائن (object) — ابعت {replies: {...}}.',
+    });
+  }
+  try {
+    applyReplies(incoming);
+  } catch (err) {
+    return sendError(res, err);
+  }
+  const persisted = await saveSettings({ replies: getActiveReplies() });
+  return res.json({
+    ok: true,
+    persisted,
+    ...(persisted ? {} : { warning: 'انحفظ التغيير بالذاكرة بس — ما انحفظ بقاعدة البيانات، فبيرجع للقديم بعد إعادة التشغيل.' }),
+  });
+});
+
+// POST /reload — اقرأ الإعدادات من Supabase فوراً (بدل انتظار الـ 60 ثانية).
+app.post('/reload', async (_req, res) => {
+  const r = await loadSettings();
+  return res.json({ ok: true, reloaded: r.ok, paused, reason: r.reason || null });
+});
+
+// POST /pause — إيقاف مؤقت: الرسايل بتتسجّل بس، وما بينرد عليها.
+app.post('/pause', async (_req, res) => {
+  paused = true;
+  const persisted = await saveSettings({ paused: true });
+  return res.json({ ok: true, paused: true, persisted });
+});
+
+// POST /resume — استئناف الردود.
+app.post('/resume', async (_req, res) => {
+  paused = false;
+  const persisted = await saveSettings({ paused: false });
+  return res.json({ ok: true, paused: false, persisted });
+});
+
+// POST /stop {confirm:true} — إيقاف كامل: بيفصل البوت عن واتساب وبيمسح
+// الجلسة. لازم confirm:true. بعد الإيقاف بيلزم ربط جديد من /pair.
+app.post('/stop', async (req, res) => {
+  if (!req.body || req.body.confirm !== true) {
+    return res.status(400).json({
+      ok: false,
+      reason: 'confirm_required',
+      error: 'لتوقيف البوت كاملاً أكّد أولاً (confirm: true) — بعد الإيقاف بيلزم ربط جديد من /pair.',
+    });
+  }
+  if (sock) {
+    try { await sock.logout(); } catch (err) { console.error('[panel] logout failed:', err && err.message); }
+  }
+  await clearAuthDir();
+  try { fs.rmSync(QR_FILE, { force: true }); } catch { /* ignore */ }
+  sock = null;
+  connectionState = 'logged-out';
+  lastPairingCode = null;
+  lastPairingCodeAt = null;
+  lastQrAt = null;
+  return res.json({
+    ok: true,
+    stopped: true,
+    message: 'البوت توقف كاملاً وانفصل عن واتساب. لإرجاعه: افتح /pair واكتب كود ربط جديد من تلفونك (واتساب ← الأجهزة المرتبطة ← ربط جهاز ← «الربط برقم الهاتف بدلاً من ذلك»).',
+  });
+});
+
+// GET /bot-state — حالة البوت للوحة التحكم.
+app.get('/bot-state', async (_req, res) => {
+  const s = getConnectionState();
+  const messagesToday = sbConfigured() ? await countMessagesToday() : null;
+  return res.json({
+    ok: true,
+    connected: s.connected,
+    state: s.state,
+    paused,
+    uptimeSec: s.uptimeSec,
+    messagesToday,
+    mode: s.mode,
+  });
+});
+
 // ── Start ────────────────────────────────────────────────────────────────
 if (require.main === module) {
   app.listen(PORT, '0.0.0.0', () => {
@@ -691,6 +1057,12 @@ if (require.main === module) {
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) console.log('WARNING: SUPABASE_URL / SUPABASE_ANON_KEY not set — /send-code and /verify-code will fail until they are set.');
     console.log('Open /qr to pair WhatsApp (scan the code from the store phone).');
   });
+  // (v1.2.0) إعدادات لوحة التحكم: قراءة أولية + تحديث كل 60 ثانية.
+  loadSettings().then((r) => {
+    if (r.ok) console.log('[panel] settings loaded (paused:', paused + ')');
+    else if (r.reason !== 'service_not_configured') console.log('[panel] settings load failed:', r.reason, '— using file replies.');
+  });
+  setInterval(() => { loadSettings().catch(() => {}); }, 60000);
   startWhatsApp().catch((err) => console.error('[wa] failed to start:', err && err.message));
   process.on('SIGTERM', () => { stopping = true; process.exit(0); });
   process.on('SIGINT', () => { stopping = true; process.exit(0); });
@@ -702,9 +1074,6 @@ module.exports = {
   buildNonTextReply,
   askAI,
   aiGuard,
-  BOOKS,
-  BOOK_LIST,
-  BUY_STEPS,
   REPLIES,
   normalizePhone,
   normalizePhoneToJid,
@@ -721,4 +1090,18 @@ module.exports = {
   setPairingCodeRequester,
   generatePairingCode,
   formatPairCode,
+  // لوحة التحكم (v1.2.0)
+  getActiveReplies,
+  getDerived,
+  applyReplies,
+  validateReplies,
+  syncFacts,
+  isPaused,
+  maskJid,
+  logBotMessage,
+  loadSettings,
+  saveSettings,
+  fetchBotMessages,
+  countMessagesToday,
+  testSessions,
 };
