@@ -1,0 +1,21 @@
+# Render — بوت واتساب (Baileys) — متجر د. صلاح زعرب
+# النشر: اربط هاد الريبو بـ Render → New → Web Service → بياخد الإعدادات من هاد الملف.
+# بعد النشر: حط SUPABASE_URL و SUPABASE_ANON_KEY في Dashboard → Environment.
+# ملاحظة صادقة: خطة Render المجانية بتنام بعد 15 دقيقة بدون طلبات — خلّي
+# ping كل 10 دقائق على /health (نفس نمط video-downloader) عشان تضل صاحية.
+# والقرص مؤقت: أي إعادة تشغيل/نشر بتمسح auth_info/ → بيلزم مسح QR جديد (شوف README.md).
+services:
+  - type: web
+    name: whatsapp-web-bot
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SUPABASE_URL
+        value: https://wmwajhsezmpghnfkwatx.supabase.co
+      - key: SUPABASE_ANON_KEY
+        sync: false
