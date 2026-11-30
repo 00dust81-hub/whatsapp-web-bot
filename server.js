@@ -30,6 +30,7 @@ const {
   makeWASocket,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  downloadMediaMessage,
   Browsers,
 } = require('@whiskeysockets/baileys');
 
@@ -138,6 +139,18 @@ function derive(r) {
     maintAskCode: enFill(en.maint_ask_code),
     maintSaved: enFill(en.maint_saved),
     maintFixed: enFill(en.maint_fixed),
+    bookreqNotFound: enFill(en.bookreq_not_found),
+    bookreqAskTitle: enFill(en.bookreq_ask_title),
+    bookreqAskName: enFill(en.bookreq_ask_name),
+    bookreqAskCode: enFill(en.bookreq_ask_code),
+    bookreqSaved: enFill(en.bookreq_saved),
+    bookreqDeposit: enFill(en.bookreq_deposit),
+    bookreqDepositReceived: enFill(en.bookreq_deposit_received),
+    bookreqDepositReminder: enFill(en.bookreq_deposit_reminder),
+    bookreqConfirmed: enFill(en.bookreq_confirmed),
+    bookreqCancelled: enFill(en.bookreq_cancelled),
+    discover: enFill(en.discover),
+    takeoverFollowup: enFill(en.takeover_followup),
   };
   return {
     replies: r, books, storeUrl, payNumber, contestEnd, contestEndIso, contestOpen, couponCode, couponPercent,
@@ -178,7 +191,7 @@ function syncFacts(r) {
   r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، أو بنك فلسطين (رقم الحساب بيبعته أحمد على الواتساب — لا تخترع رقم حساب أبداً)؛ ثم إرسال صورة وصل الدفع على الواتساب، والبوت بيأكّد بس وصول الصورة — أحمد بيأكّد الدفع بنفسه.
 الشراء الموجَّه: الزبون بيقول «بدي اشتري» → البوت بيسأله «هل تريد حجز كتابك وشرائه؟» وبيعرض الكتب مرقّمة → بيختار رقم → بيختار طريقة الدفع (1 جوال باي / 2 بال بي / 3 بنك فلسطين) → بيحوّل → بيقول «تم التحويل» → بيبعت صورة الوصل → أحمد بيأكّد الدفع من اللوحة → البوت بيطلب شفرته من الموقع (10 أرقام من صفحة «شفرتي» في المتجر) → بيربطها بطلبه.
 شفرة الموقع: كل زبون عنده شفرة من 10 أرقام بصفحة «شفرتي» في المتجر (وبتظهر في «مكتبتي») — بها بيعرف المتجر طلبه وبيفتح كتابه من غير اسم ولا حساب.
-الصيانة: إذا قال الزبون عنده مشكلة في الموقع أو الكتاب ما وصله → البوت بيطلب شفرته → بيسجّل تذكرة صيانة لسند (الدعم) → سند بيفحص حسابه وبيصلّحها → البوت بيبعت «تم الإصلاح ✅» بس لما يضغط «تم الإصلاح» باللوحة. البوت ما بيدّعي أبداً إنه صلّح شي أو فحص حساب بنفسه.\nالتسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nالرد على مدار الساعة (24/7).`;
+الصيانة: إذا قال الزبون عنده مشكلة في الموقع أو الكتاب ما وصله → البوت بيطلب شفرته → بيسجّل تذكرة صيانة لسند (الدعم) → سند بيفحص حسابه وبيصلّحها → البوت بيبعت «تم الإصلاح ✅» بس لما يضغط «تم الإصلاح» باللوحة. البوت ما بيدّعي أبداً إنه صلّح شي أو فحص حساب بنفسه.\nالتسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nطلب كتاب مش موجود: إذا سأل الزبون عن كتاب مش من كتب المتجر السبعة، قله «لسا لا يوجد، ولكن اكتب اسم الكتاب ونحن نعملك ياه» — وبعدين اسأله عن اسم الكتاب، وبعدين اسمه، وبعدين شفرته من الموقع (10 أرقام من صفحة «شفرتي») — وبعد ما يعطي الشفرة قله «تم استلام طلبك يرجى الانتظار» وبعدين قله يبعت نصف المبلغ للكتاب أو جزء منه على جوال باي أو بال بي على الرقم 0599624258 ويبعت صورة الوصل. البوت ما بيأكّد أي دفع أبداً — أحمد بيأكّد الدفع بنفسه.\nاقتراح «ادخل واكتشف الكتب»: البوت بيعرضه للزبون مرة أو مرتين بس بكل محادثة، وبعدين بيختفي — لا تكرره بكل رد.\nتحويل لصاحب المتجر: إذا طلب الزبون يحكي مع صاحب المتجر، البوت بيقول «جاري» وبيسكت — وإذا أحمد ما رد خلال 5 دقائق، البوت بيرجع يرد على الزبون تلقائياً.\nالرد على مدار الساعة (24/7).`;
   if (r.replies && typeof r.replies.coupon === 'string') {
     // حدّث كود الكوبون ونسبة الخصم بالنص إذا كانوا بالصيغة المعروفة
     r.replies.coupon = r.replies.coupon
@@ -317,6 +330,18 @@ function stringsFor(lang) {
     maintAskCode: fill(D.replies.replies.maint_ask_code || ''),
     maintSaved: fill(D.replies.replies.maint_saved || ''),
     maintFixed: fill(D.replies.replies.maint_fixed || ''),
+    bookreqNotFound: fill(D.replies.replies.bookreq_not_found || ''),
+    bookreqAskTitle: fill(D.replies.replies.bookreq_ask_title || ''),
+    bookreqAskName: fill(D.replies.replies.bookreq_ask_name || ''),
+    bookreqAskCode: fill(D.replies.replies.bookreq_ask_code || ''),
+    bookreqSaved: fill(D.replies.replies.bookreq_saved || ''),
+    bookreqDeposit: fill(D.replies.replies.bookreq_deposit || ''),
+    bookreqDepositReceived: fill(D.replies.replies.bookreq_deposit_received || ''),
+    bookreqDepositReminder: fill(D.replies.replies.bookreq_deposit_reminder || ''),
+    bookreqConfirmed: fill(D.replies.replies.bookreq_confirmed || ''),
+    bookreqCancelled: fill(D.replies.replies.bookreq_cancelled || ''),
+    discover: fill(D.replies.replies.discover || ''),
+    takeoverFollowup: fill(D.replies.replies.takeover_followup || ''),
   };
 }
 
@@ -332,9 +357,15 @@ const testSessions = new Map(); // جلسات محادثة الاختبار من
 function getSession(sender, store = sessions) {
   // (v1.3.0) history = آخر 6 تبادلات (زبون+بوت)؛ lastBook/lastTopicBooks =
   // سياق المحادثة لأسئلة المتابعة («وكم سعره؟» / «بدي إياه» / «الأول»)
-  if (!store.has(sender)) store.set(sender, { state: 'idle', greeted: false, history: [], lastBook: null, lastTopicBooks: null, lang: 'ar', booking: null, purchase: null, maintenance: null });
+  // (v1.5.0) bookreq = طلب كتاب مش موجود؛ discoverShown = عدّاد سطر «اكتشف الكتب»
+  // (0..2 بكل محادثة)؛ ownerActive/handoverAt/handoverTimer = تحويل لصاحب المتجر
+  // والاستلام التلقائي بعد 5 دقائق؛ lastInboundAt/lastOutboundAt = آخر رسالة من
+  // الزبون / من أحمد — الاستلام بيصير بس إذا الزبون لسا بستنى رد.
+  if (!store.has(sender)) store.set(sender, { state: 'idle', greeted: false, history: [], lastBook: null, lastTopicBooks: null, lang: 'ar', booking: null, purchase: null, maintenance: null, bookreq: null, discoverShown: 0, ownerActive: false, handoverAt: null, handoverTimer: null, lastInboundAt: null, lastOutboundAt: null, msgSeq: 0, lastInboundSeq: 0, lastOutboundSeq: 0, extraReply: null, _withImage: false, _imageMsg: null });
   const s = store.get(sender);
   if (!Array.isArray(s.history)) s.history = [];
+  if (typeof s.discoverShown !== 'number') s.discoverShown = 0;
+  if (typeof s.ownerActive !== 'boolean') s.ownerActive = false;
   return s;
 }
 
@@ -380,6 +411,17 @@ function matchTopic(text, rawText, lang) {
   }
   for (const k of D.sortedTopics) {
     if (k && text.includes(k)) {
+      const entry = D.topicsMap.get(k);
+      const nums = [...entry.books].sort((a, b) => a - b);
+      if (nums.length) return { books: nums, label: entry.label };
+    }
+  }
+  // (v1.5.0) «ال» التعريف بتخفي الموضوع: «تطوير الذات» فيها «تطوير ذات»
+  // بس مع «ال» — جرّب المطابقة بدون «ال» كمان.
+  const textNoAl = text.replace(/ال/g, '');
+  for (const k of D.sortedTopics) {
+    const keyNoAl = k.replace(/ال/g, '');
+    if (keyNoAl && textNoAl.includes(keyNoAl)) {
       const entry = D.topicsMap.get(k);
       const nums = [...entry.books].sort((a, b) => a - b);
       if (nums.length) return { books: nums, label: entry.label };
@@ -553,7 +595,10 @@ function isWantBook(text) {
 // حارس ضد اختراع الأسعار: أي "رقم شيكل" أو "رقم%" مش من القائمة الصحيحة → الرد مرفوض
 // (v1.3.0) + ممنوع «ما بعرف» بكل صيغها + تأكيد موعد أو رسوم مخترعة.
 const BANNED_PHRASES = ['ما بعرف', 'لا اعرف', 'مش عارف', 'ما عندي فكره', 'لا ادري', 'ما ادري', 'انا احمد', 'انا صاحب المتجر'];
-function aiGuard(reply) {
+// (v1.5.0) aiGuard(reply, { allowAnyPrice: true }) — للتحليل المرئي فقط:
+// المبلغ فيه مشاهَد من صورة الوصل نفسها، مش ادّعاء سعر كتاب — ففحص قائمة الأسعار
+// بيتخطّى هون. كل باقي الفحوصات (دفع مؤكد / «ما بعرف» / انتحال أحمد) بتضل شغالة.
+function aiGuard(reply, opts) {
   if (!reply || typeof reply !== 'string') return null;
   let text = reply.replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
   if (!text) return null;
@@ -572,14 +617,16 @@ function aiGuard(reply) {
     if (cut > 100) text = text.slice(0, cut);
     text = text.trim() + '…';
   }
-  const priceRe = /(\d+(?:[.,]\d+)?)\s*(شيكل|شيقل|₪|shekels?)/g;
-  let m;
-  while ((m = priceRe.exec(text))) {
-    if (!D.validPrices.includes(parseFloat(m[1].replace(',', '.')))) return null;
-  }
-  const pctRe = /(\d+)\s*%/g;
-  while ((m = pctRe.exec(text))) {
-    if (Number(m[1]) !== D.couponPercent) return null;
+  if (!(opts && opts.allowAnyPrice)) {
+    const priceRe = /(\d+(?:[.,]\d+)?)\s*(شيكل|شيقل|₪|shekels?)/g;
+    let m;
+    while ((m = priceRe.exec(text))) {
+      if (!D.validPrices.includes(parseFloat(m[1].replace(',', '.')))) return null;
+    }
+    const pctRe = /(\d+)\s*%/g;
+    while ((m = pctRe.exec(text))) {
+      if (Number(m[1]) !== D.couponPercent) return null;
+    }
   }
   return text;
 }
@@ -615,18 +662,111 @@ async function askAI(userText, session) {
   }
 }
 
+// ── (v1.5.0) تحليل صورة وصل بالذكاء المرئي (Pollinations vision) ────────────
+// بيرجع نص التحليل أو null إذا فشل/انرفض/فاضي — ما بيدّعي أي تحقق من الدفع أبداً.
+// ⚠️ الحالة الصادقة (30 تشرين الثاني 2026): حد Pollinations المجاني (100 رد/يوم لكل IP)
+// مستنفد من الـIP المشترك تبع هاد السيرفر، فالنداء بيرجع 402 والبوت بيستخدم الرد العام
+// الصادق. التحليل بيشتغل تلقائياً لما الحد يتجدد (00:00 UTC) أو من IP تاني (مثل Render).
+let mediaDownloader = null; // للاختبارات: دالة بديلة بتنزيل الصورة
+function setMediaDownloader(fn) {
+  mediaDownloader = fn;
+}
+async function downloadImageBuffer(msg) {
+  if (mediaDownloader) return mediaDownloader(msg);
+  // بلا مفتاح وسائط ما في شي ينزّل — بيرجع null فوراً بدل ما يعلّق
+  const im = msg && msg.message && msg.message.imageMessage;
+  if (!im || (!im.mediaKey && !im.directPath && !im.url)) return null;
+  return downloadMediaMessage(msg, 'buffer', {});
+}
+async function analyzeReceiptImage(buffer) {
+  if (!buffer || !buffer.length) return null;
+  try {
+    const b64 = Buffer.from(buffer).toString('base64');
+    const res = await fetch('https://text.pollinations.ai/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'openai',
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Look at this receipt image and describe in Arabic, briefly and precisely, ONLY what you can actually see: the amount and currency, the payment method (Jawwal Pay / PalPay / bank), the date/time, and the recipient number if visible. If something is not readable, say so clearly. Do NOT claim the payment is verified or confirmed.' },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + b64 } },
+          ],
+        }],
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (!content || typeof content !== 'string' || !content.trim()) return null;
+    // allowAnyPrice: المبلغ مشاهَد من الصورة نفسها، مش سعر كتاب — بس باقي الفحوصات شغالة
+    return aiGuard(content.trim(), { allowAnyPrice: true });
+  } catch (e) {
+    return null;
+  }
+}
+async function analyzeReceiptImageMsg(msg) {
+  try {
+    const buf = await downloadImageBuffer(msg);
+    return await analyzeReceiptImage(buf);
+  } catch (e) {
+    return null;
+  }
+}
+
 // يرجّع الرد حسب رسالة الزبون، وحالة جلسته (async بسبب الذكاء الاصطناعي).
 // store = خزن الجلسات (الافتراضي جلسات واتساب؛ محادثة الاختبار بتستخدم خزن خاص).
 // (v1.3.0) الغلاف بيسجّل كل تبادل بسجل المحادثة (آخر 6 تبادلات) عشان
 // المتابعة والذكاء يفهموا السياق.
+// (v1.5.0) سطر «ادخل واكتشف الكتب» — مرة أو مرتين بس بكل محادثة (لكل مرسل)،
+// وبعدين بيختفي وما بيزعج الزبون. العداد بالذاكرة بس — إعادة تشغيل السيرفر بتصفّره.
+function discoverLine(session, lang) {
+  if (!session || typeof session.discoverShown !== 'number') return '';
+  if (session.discoverShown >= 2) return '';
+  session.discoverShown += 1;
+  const S = stringsFor(lang || 'ar');
+  return '\n\n' + S.discover;
+}
+
+// (v1.5.0) استخراج عنوان الكتاب من سؤال «هل يوجد كتاب X» / «بدي كتاب X».
+// بيرجع العنوان أو null إذا ما في عنوان واضح بعد «كتاب».
+// «عن» / «حول» في أول العنوان علامة موضوع مش عنوان («عن تطوير الذات»)
+// — بتنشال، وإذا ضل شي قصير بيرجع null وبيروح الرد لمسار «أقرب الكتب».
+function extractBookRequestTitle(text) {
+  const m = /^(هل يوجد|عندكم|عندك|في|فيه|بدي|اريد|عايز|عاوز|ابغى|do you have|is there|i want|want)\s+(كتاب|كتب|a book|any book|books?)\s+(.+)$/.exec(String(text || '').trim());
+  if (!m) return null;
+  let title = m[3].trim().replace(/^(عن|حول|about)\s+/i, '');
+  if (title.length < 2) return null;
+  return title;
+}
+
+// (v1.5.0) رسالة تانية معلّقة من آلة الحالات (مثل رسالة العربون بعد «تم استلام طلبك»).
+// handleIncoming بيبعتها بعد الرد الأساسي. بيرجع النص وبيمسحه.
+function takeExtraReply(sender, store = sessions) {
+  const session = getSession(sender, store);
+  const extra = session.extraReply || null;
+  session.extraReply = null;
+  return extra;
+}
+
 async function buildReply(rawText, sender, store = sessions) {
   const session = getSession(sender, store);
   const reply = await buildReplyInner(rawText, sender, store, session);
+  // (v1.5.0) تحويل لصاحب المتجر → البوت بيسكت وبيبدأ عدّاد 5 دقائق
+  const isReal = store === sessions && String(sender || '').includes('@s.whatsapp.net');
+  if (isReal) {
+    const S0 = stringsFor(session.lang || 'ar');
+    if (reply === S0.handover) armHandoverTimer(sender, session);
+  }
+  // (v1.5.0) اقتراح «ادخل واكتشف الكتب» — مرة أو مرتين بس بكل محادثة
+  const finalReply = reply + discoverLine(session, session.lang || 'ar');
   session.history = session.history || [];
   session.history.push({ role: 'user', text: String(rawText || '').slice(0, 300) });
-  session.history.push({ role: 'bot', text: String(reply || '').slice(0, 300) });
+  session.history.push({ role: 'bot', text: String(finalReply || '').slice(0, 300) });
   if (session.history.length > 12) session.history = session.history.slice(-12);
-  return reply;
+  return finalReply;
 }
 
 async function buildReplyInner(rawText, sender, store, session) {
@@ -737,6 +877,63 @@ async function buildReplyInner(rawText, sender, store, session) {
     }
   }
 
+  // ── (v1.5.0) طلب كتاب مش موجود: آلة الحالات ──
+  const BOOKREQ_STATES = ['awaiting_bookreq_title', 'awaiting_bookreq_name', 'awaiting_bookreq_code', 'awaiting_bookreq_deposit'];
+  if (session.state && BOOKREQ_STATES.includes(session.state)) {
+    if (/(بدي اشتري|بدي احجز كتاب|احجز كتاب|حجز كتاب|شراء|buy a book|i want to buy|want to buy|book a book)/.test(text)) {
+      // طلب شراء جديد — طلب الكتاب بيتلغى والشراء بيبدأ من الأول (مشغّل الشراء تحت)
+      session.state = 'idle';
+      session.bookreq = null;
+    } else if (/^(الغاء|بطلت|الغي|كنسل|cancel)/.test(text)) {
+      session.state = 'idle';
+      session.bookreq = null;
+      return S.bookreqCancelled;
+    } else if (isOwnerRequest(text) && !(
+      // (v1.3.1) الاسم «أحمد» نفسه ممكن يكون اسم الزبون لما بنسأل عن اسمه —
+      // بهالحالة بس العبارات الصريحة بتتحسب تحويل لصاحب المتجر.
+      session.state === 'awaiting_bookreq_name' &&
+      !OWNER_EXPLICIT_RE.test(text) && !OWNER_VERB_AHMAD_RE.test(text)
+    )) {
+      session.state = 'idle';
+      session.bookreq = null;
+      return S.handover;
+    } else if (session.state === 'awaiting_bookreq_title') {
+      const title = String(rawText || '').trim().replace(/^(كتاب|الكتاب|book)\s+/i, '').slice(0, 120);
+      if (title.length < 2) return S.bookreqAskTitle;
+      session.bookreq = { title };
+      session.state = 'awaiting_bookreq_name';
+      return S.bookreqAskName;
+    } else if (session.state === 'awaiting_bookreq_name') {
+      const name = String(rawText || '').trim().slice(0, 60);
+      if (name.length < 2) return S.bookreqAskName;
+      session.bookreq = { ...(session.bookreq || {}), name };
+      session.state = 'awaiting_bookreq_code';
+      return S.bookreqAskCode;
+    } else if (session.state === 'awaiting_bookreq_code') {
+      const code = parseSiteCode(rawText);
+      if (!code) return S.codeInvalid;
+      const req = { ...(session.bookreq || {}), name: (session.bookreq || {}).name || '', siteCode: code };
+      session.state = 'awaiting_bookreq_deposit';
+      if (isRealSender) {
+        const id = await saveBookRequest(maskJid(sender), req.name, code, req.title || '');
+        req.id = id || null;
+      }
+      session.bookreq = req;
+      // رسالة تانية بعد «تم استلام طلبك»: العربون (50%) — handleIncoming بيبعتها
+      session.extraReply = S.bookreqDeposit;
+      return S.bookreqSaved;
+    } else if (session.state === 'awaiting_bookreq_deposit') {
+      if (session._withImage) {
+        session._withImage = false;
+        return await handleBookRequestDeposit(sender, session, session._imageMsg);
+      }
+      if (/(تم التحويل|تم تحويل|حولت|تم الدفع|دفعت|done|transferred|i (have )?transferred|sent (the )?money)/.test(text)) {
+        return await handleBookRequestDeposit(sender, session, null);
+      }
+      return S.bookreqDepositReminder;
+    }
+  }
+
   // ── صيانة v1.4.0: بانتظار الشفرة ──
   if (session.state === 'awaiting_maint_code') {
     if (/(بدي اشتري|بدي احجز كتاب|احجز كتاب|حجز كتاب|شراء|buy a book|i want to buy|want to buy|book a book)/.test(text)) {
@@ -821,6 +1018,13 @@ async function buildReplyInner(rawText, sender, store, session) {
     session.state = 'awaiting_maint_code';
     session.maintenance = { problem: String(rawText || '').slice(0, 200) };
     return S.maintAskCode;
+  }
+
+  // (v1.5.0) طلب كتاب جديد — الزبون بده كتاب مش موجود أصلاً
+  if (/(اطلب كتاب|اعملولي كتاب|اعملي كتاب|سويلي كتاب|كتاب مش موجود|اطلب كتاب جديد|بدي كتاب جديد|request a book|make me a book|new book request)/.test(text)) {
+    session.state = 'awaiting_bookreq_title';
+    session.bookreq = {};
+    return S.bookreqAskTitle;
   }
 
   // معلومات الموعد (سعر/رسوم/أوقات) — بدون بدء الحجز وبدون أي تأكيد
@@ -909,7 +1113,17 @@ async function buildReplyInner(rawText, sender, store, session) {
   }
 
   // (v1.3.0) عنوان مش موجود: حقيقة صادقة + أقرب الكتب + رابط المتجر
+  // (v1.5.0) إذا في عنوان واضح («هل يوجد كتاب X») — بدل «ما بعرف»: البوت بيقول
+  // «لسا لا يوجد» وبيبدأ طلب الكتاب: الاسم بعدين الشفرة بعدين العربون.
   if (/((هل يوجد|عندكم|في|بدي|اريد|عندك|do you have|is there) (كتاب|كتب|a book|any book))|كتاب /.test(text)) {
+    const reqTitle = extractBookRequestTitle(text);
+    if (reqTitle) {
+      session.state = 'awaiting_bookreq_name';
+      session.bookreq = { title: reqTitle };
+      session.lastTopicBooks = null;
+      session.lastBook = null;
+      return withEscalation(fill(S.bookreqNotFound).replaceAll('{title}', reqTitle), lang);
+    }
     session.state = 'idle';
     return `${notFoundReply(S, lang)}\n\n${optionsHint(lang)}`;
   }
@@ -1280,6 +1494,18 @@ async function fetchPurchaseById(id) {
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
 }
 
+// (affiliates) نقرات روابط المسوّقين — جدول affiliate_clicks.
+// refCode اختياري (تصفية مسوّق واحد)، limit افتراضي 100 وأقصى 500.
+async function fetchReferrals(refCode, limit = 100) {
+  const lim = Math.max(1, Math.min(500, Number(limit) || 100));
+  let url = `${SUPABASE_URL}/rest/v1/affiliate_clicks?select=id,ref_code,book_id,created_at&order=created_at.desc&limit=${lim}`;
+  if (refCode) url += `&ref_code=eq.${encodeURIComponent(refCode)}`;
+  const res = await fetch(url, { headers: sbHeaders() });
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة نقرات الإحالة من قاعدة البيانات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
 // عدد الطلبات بانتظار تأكيد الدفع — للوحة التحكم.
 async function countPurchasesAwaitingConfirm() {
   try {
@@ -1378,6 +1604,109 @@ async function countMaintenanceNew() {
 }
 
 // ══════════════════════════════════════════════════════════════════════
+// (v1.5.0) طلبات الكتب — جدول bot_book_requests (آخر 4 أرقام بس).
+// ══════════════════════════════════════════════════════════════════════
+async function saveBookRequest(senderMask, name, siteCode, bookTitle) {
+  if (!sbConfigured()) return null;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_book_requests`, {
+      method: 'POST',
+      headers: sbHeaders({ Prefer: 'return=representation' }),
+      body: JSON.stringify([{
+        sender_mask: String(senderMask || '????').slice(-4),
+        name: String(name || '').slice(0, 60),
+        site_code: String(siteCode || '').slice(0, 10),
+        book_title: String(bookTitle || '').slice(0, 120),
+        status: 'pending',
+      }]),
+    });
+    if (!res.ok) {
+      console.error('[panel] book request save failed:', res.status);
+      return null;
+    }
+    const rows = await res.json().catch(() => []);
+    return Array.isArray(rows) && rows[0] ? rows[0].id : null;
+  } catch (err) {
+    console.error('[panel] book request save failed:', err && err.message);
+    return null;
+  }
+}
+
+async function updateBookRequest(id, patch) {
+  if (!sbConfigured()) return false;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_book_requests?id=eq.${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: sbHeaders({ Prefer: 'return=representation' }),
+      body: JSON.stringify(patch || {}),
+    });
+    if (!res.ok) return false;
+    const rows = await res.json().catch(() => []);
+    return Array.isArray(rows) && rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchBookRequests(limit = 100) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_book_requests?select=id,sender_mask,name,site_code,book_title,status,created_at&order=created_at.desc&limit=${limit}`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة طلبات الكتب من قاعدة البيانات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function fetchBookRequestById(id) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_book_requests?select=id,sender_mask,name,site_code,book_title,status,created_at&id=eq.${encodeURIComponent(id)}`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) return null;
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+// عدد طلبات الكتب الجديدة (بانتظار العربون) — للوحة التحكم.
+async function countBookRequestsNew() {
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/bot_book_requests?select=id&status=eq.pending&limit=1`,
+      { headers: sbHeaders({ Prefer: 'count=exact' }) }
+    );
+    if (!res.ok) return null;
+    const range = res.headers && res.headers.get ? res.headers.get('content-range') : null;
+    if (!range) return null;
+    const total = Number(String(range).split('/')[1]);
+    return Number.isFinite(total) ? total : null;
+  } catch {
+    return null;
+  }
+}
+
+// (v1.5.0) استلام العربون لطلب كتاب: صورة وصل (بتتحلل) أو كلام «حوّلت».
+// ما بيدّعي أبداً إن الدفع اتأكّد — أحمد بيأكّده من اللوحة.
+async function handleBookRequestDeposit(jid, session, msg) {
+  const S = stringsFor(session.lang || 'ar');
+  const req = session.bookreq || {};
+  session.state = 'idle';
+  session._withImage = false;
+  let analysis = null;
+  if (msg) {
+    analysis = await analyzeReceiptImageMsg(msg);
+    session._imageMsg = null;
+  }
+  if (String(jid || '').includes('@s.whatsapp.net') && req.id) {
+    await updateBookRequest(req.id, { status: 'deposit' });
+  }
+  session.bookreq = null;
+  let reply = S.bookreqDepositReceived;
+  if (analysis) reply += '\n\n📸 اللي شفته بالصورة:\n' + analysis;
+  return reply;
+}
+
+// ══════════════════════════════════════════════════════════════════════
 // النقل — Baileys (WhatsApp Web) + QR
 // ══════════════════════════════════════════════════════════════════════
 
@@ -1419,15 +1748,80 @@ function sleep(ms) {
 
 // إرسال رسالة نصية عادية (ردود البوت على الزباين)
 async function sendWhatsApp(jid, body) {
-  if (waSenderOverride) return waSenderOverride(jid, body);
-  if (MOCK) {
+  let res;
+  if (waSenderOverride) res = await waSenderOverride(jid, body);
+  else if (MOCK) {
     console.log(`[MOCK] WhatsApp to ${jid}: ${body.slice(0, 120)}`);
-    return { mock: true };
+    res = { mock: true };
+  } else {
+    if (!sock || connectionState !== 'open') {
+      throw Object.assign(new Error('واتساب مش متصل حالياً — أعد المحاولة بعد قليل.'), { status: 503, code: 'whatsapp_not_connected' });
+    }
+    res = await sock.sendMessage(jid, { text: body });
   }
-  if (!sock || connectionState !== 'open') {
-    throw Object.assign(new Error('واتساب مش متصل حالياً — أعد المحاولة بعد قليل.'), { status: 503, code: 'whatsapp_not_connected' });
+  // (v1.5.0) تتبّع رسائل البوت نفسه — Baileys بيرجّعها كـ fromMe، ولازم
+  // نفرّقها عن رسائل أحمد من تلفونه في handleIncoming.
+  trackOwnSentId(res && res.key && res.key.id);
+  return res;
+}
+
+// ── (v1.5.0) الاستلام التلقائي بعد 5 دقائق من صمت أحمد ────────────────────
+// لما البوت يحوّل لصاحب المتجر («جاري») بيسكت وبيبدأ عدّاد 5 دقائق.
+// رسالة من أحمد (fromMe) بتلغي العد وبيبدأ عد جديد. إذا العد خلص والزبون لسا
+// بستنى رد، البوت بيرجع يرد تلقائياً وبيرجع للردود العادية.
+// ⚠️ المؤقتات بالذاكرة بس — إعادة تشغيل السيرفر / إعادة النشر بتمسحها.
+let TAKEOVER_DELAY_MS = 5 * 60 * 1000;
+function setTakeoverDelayMs(ms) {
+  TAKEOVER_DELAY_MS = ms;
+}
+const ownSentIds = new Set();
+function trackOwnSentId(id) {
+  if (!id) return;
+  ownSentIds.add(String(id));
+  if (ownSentIds.size > 1000) {
+    const first = ownSentIds.values().next().value;
+    ownSentIds.delete(first);
   }
-  return sock.sendMessage(jid, { text: body });
+}
+function isOwnSentId(id) {
+  if (!id) return false;
+  const s = String(id);
+  return ownSentIds.has(s) || s.startsWith('BAE5'); // BAE5 = ID رسالة صادرة من Baileys
+}
+function armHandoverTimer(jid, session) {
+  cancelHandoverTimer(session);
+  session.ownerActive = true;
+  session.handoverAt = new Date().toISOString();
+  session.handoverTimer = setTimeout(() => { void fireTakeover(jid); }, TAKEOVER_DELAY_MS);
+  if (session.handoverTimer && typeof session.handoverTimer.unref === 'function') session.handoverTimer.unref();
+}
+function cancelHandoverTimer(session) {
+  if (session && session.handoverTimer) {
+    clearTimeout(session.handoverTimer);
+    session.handoverTimer = null;
+  }
+}
+async function fireTakeover(jid) {
+  const session = sessions.get(jid);
+  if (!session) return;
+  session.handoverTimer = null;
+  session.handoverAt = null;
+  // أحمد رد على آخر رسالة — بس نرجع للردود العادية بصمت، بدون متابعة.
+  // (v1.5.0) المقارنة بأرقام تسلسلية مش بالوقت — رسالتين بنفس الميلي ثانية
+  // كانوا بيخلوا المقارنة بالوقت تفشل أحياناً.
+  const customerWaiting = (session.lastInboundSeq || 0) > (session.lastOutboundSeq || 0);
+  session.ownerActive = false;
+  session.state = 'idle';
+  if (paused) return; // البوت موقوف مؤقتاً — ما بيبعت أي متابعة
+  if (!customerWaiting) return;
+  const S = stringsFor(session.lang || 'ar');
+  try {
+    await sendWhatsApp(jid, S.takeoverFollowup);
+    void logBotMessage(maskJid(jid), 'out', 'text', S.takeoverFollowup);
+    session.lastOutboundAt = Date.now();
+  } catch (err) {
+    console.error('[takeover] follow-up failed:', err && err.message);
+  }
 }
 
 // إرسال كود الدخول (رسالة نصية عادية — ما في قالب بهاد المسار)
@@ -1610,10 +2004,18 @@ async function handlePurchaseReceipt(jid, session) {
   const p = session.purchase || {};
   session.state = 'awaiting_confirm';
   session._withImage = false;
+  // (v1.5.0) إذا في صورة وصل — حلّلها وألحق التفاصيل (أو الرد العام الصادق إذا فشل)
+  let analysis = null;
+  if (session._imageMsg) {
+    analysis = await analyzeReceiptImageMsg(session._imageMsg);
+    session._imageMsg = null;
+  }
   if (String(jid || '').includes('@s.whatsapp.net') && p.id) {
     await updatePurchase(p.id, { status: 'awaiting_confirm' });
   }
-  return S.purchaseReceiptReceived;
+  let reply = S.purchaseReceiptReceived;
+  if (analysis) reply += '\n\n📸 اللي شفته بالصورة:\n' + analysis;
+  return reply;
 }
 
 // توجيه رسالة واردة واحدة للعقل، والرد عليها.
@@ -1622,7 +2024,6 @@ async function handlePurchaseReceipt(jid, session) {
 // إذا البوت موقوف مؤقتاً (paused): الرسالة بتتسجّل بس، وما بينرد عليها.
 async function handleIncoming(msg) {
   const key = msg.key || {};
-  if (key.fromMe) return;
   const jid = key.remoteJid || '';
   if (!jid || jid === 'status@broadcast' || jid.endsWith('@g.us')) return; // مجموعات + ستوري: ما بنرد
   const m = msg.message || {};
@@ -1633,18 +2034,58 @@ async function handleIncoming(msg) {
   const caption = image?.caption || '';
   const mask = maskJid(jid);
 
+  // (v1.5.0) رسالة من أحمد نفسه من تلفونه (مش من البوت): بتلغي مؤقت الاستلام
+  // وبيبدأ عد 5 دقائق جديد، والبوت بيضل ساكت لحد ما يرجع. رسائل البوت نفسه
+  // (صدى الإرسال) بتتفلتر بـ isOwnSentId وما بتوصل هون.
+  if (key.fromMe) {
+    if (isOwnSentId(key.id)) return;
+    const session = getSession(jid);
+    session.lastOutboundAt = Date.now();
+    session.msgSeq = (session.msgSeq || 0) + 1;
+    session.lastOutboundSeq = session.msgSeq;
+    armHandoverTimer(jid, session);
+    if (text) void logBotMessage(mask, 'out', 'text', text);
+    else if (image) void logBotMessage(mask, 'out', 'image', '📷 صورة');
+    return;
+  }
+
+  const session = getSession(jid);
+  session.lastInboundAt = Date.now();
+  session.msgSeq = (session.msgSeq || 0) + 1;
+  session.lastInboundSeq = session.msgSeq;
+
+  // (v1.5.0) أحمد عم يحكي مع الزبون — البوت ساكت: سجّل الرسالة بس، بدون رد.
+  if (session.ownerActive) {
+    if (text) logBotMessage(mask, 'in', 'text', text);
+    else if (image) logBotMessage(mask, 'in', 'image', '📷 صورة (إيصال محتمل)');
+    else if (m.audioMessage || m.videoMessage || m.stickerMessage || m.documentMessage) {
+      const label = m.audioMessage ? '🎤 رسالة صوتية'
+        : m.videoMessage ? '🎥 فيديو'
+        : m.stickerMessage ? 'ملصق'
+        : '📄 ملف';
+      logBotMessage(mask, 'in', 'other', label);
+    }
+    return;
+  }
+
   if (text) {
     logBotMessage(mask, 'in', 'text', text);
     if (paused) return;
     const reply = await buildReply(text, jid);
     await sendWhatsApp(jid, reply);
     logBotMessage(mask, 'out', 'text', reply);
+    // (v1.5.0) رسالة تانية معلّقة (مثل العربون بعد «تم استلام طلبك»)
+    const extra = takeExtraReply(jid);
+    if (extra) {
+      await sendWhatsApp(jid, extra);
+      logBotMessage(mask, 'out', 'text', extra);
+    }
     return;
   }
   if (image) {
     logBotMessage(mask, 'in', 'image', '📷 صورة (إيصال محتمل)');
     if (paused) return;
-    const session = getSession(jid);
+    session._imageMsg = msg;
     if (caption) {
       // الصورة وصلت مع تعليق — التعليق بيمر على العقل، وعلامة _withImage
       // بتخلي حالة «بانتظار الوصل» تعرف إن الصورة موجودة فعلاً.
@@ -1652,11 +2093,23 @@ async function handleIncoming(msg) {
       const reply = await buildReply(caption, jid);
       await sendWhatsApp(jid, reply);
       logBotMessage(mask, 'out', 'text', reply);
+      const extra = takeExtraReply(jid);
+      if (extra) {
+        await sendWhatsApp(jid, extra);
+        logBotMessage(mask, 'out', 'text', extra);
+      }
+      session._imageMsg = null;
+    } else if (session.state === 'awaiting_bookreq_deposit' && session.bookreq) {
+      // (v1.5.0) صورة وصل العربون لطلب كتاب — بتتحلل، وبتنحفظ الحالة deposit
+      const reply = await handleBookRequestDeposit(jid, session, msg);
+      await sendWhatsApp(jid, reply);
+      logBotMessage(mask, 'out', 'text', reply);
     } else if (session.state === 'awaiting_receipt' && session.purchase) {
       const reply = await handlePurchaseReceipt(jid, session);
       await sendWhatsApp(jid, reply);
       logBotMessage(mask, 'out', 'text', reply);
     } else {
+      session._imageMsg = null;
       const reply = buildNonTextReply('image');
       await sendWhatsApp(jid, reply);
       logBotMessage(mask, 'out', 'text', reply);
@@ -2011,6 +2464,22 @@ app.get('/purchases', async (_req, res) => {
 });
 
 // POST /purchases/:id/confirm — أحمد بيأكّد الدفع من اللوحة.
+// GET /referrals — نقرات روابط المسوّقين (للوحة التحكم).
+// ?ref=ZR-XXXXXX لتصفية مسوّق واحد، ?limit= للحد (افتراضي 100، أقصى 500).
+// الرد: أحدث النقرات + عدّاد لكل ref_code من الصفوف المرجَعة.
+app.get('/referrals', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  try {
+    const rows = await fetchReferrals(req.query.ref || '', req.query.limit);
+    const byRef = {};
+    for (const r of rows) byRef[r.ref_code] = (byRef[r.ref_code] || 0) + 1;
+    return res.json({ ok: true, referrals: rows, total: rows.length, byRef });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
 // البوت بيبعت للزبون «تم تأكيد الدفع ✅» + بيطلب شفرته من الموقع —
 // التأكيد بس لما أحمد يضغط، البوت ما بيدّعي تأكيد لحاله أبداً.
 // مسموح إعادة التأكيد إذا كانت الحالة awaiting_code (إعادة إرسال الطلب).
@@ -2117,6 +2586,93 @@ app.post('/maintenance/:id/fixed', async (req, res) => {
   }
 });
 
+// (v1.5.0) طلبات الكتب — للوحة التحكم.
+app.get('/book-requests', async (_req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  try {
+    const rows = await fetchBookRequests();
+    return res.json({ ok: true, requests: rows });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// POST /book-requests/:id/confirm — أحمد وافق على طلب الكتاب، والبوت بيبلّغ
+// الزبون «تم تأكيد طلب كتابك ✅». (العربون بيتأكّد من اللوحة، مش من الصورة.)
+async function confirmBookRequestById(id) {
+  const row = await fetchBookRequestById(id);
+  if (!row) {
+    throw Object.assign(new Error('الطلب مش موجود.'), { status: 404, code: 'not_found' });
+  }
+  if (row.status === 'confirmed') return { already: true, mask: row.sender_mask };
+  const jid = findJidByMask(row.sender_mask);
+  if (!jid) {
+    throw Object.assign(new Error('ما لقيت محادثة بهاد الرقم — لازم الزبون يكون حكى مع البوت بعد آخر إعادة تشغيل.'), { status: 404, code: 'unknown_mask' });
+  }
+  const canSend = Boolean(waSenderOverride) || MOCK || getConnectionState().connected;
+  if (!canSend) {
+    throw Object.assign(new Error('واتساب مش متصل حالياً — أعد المحاولة بعد قليل.'), { status: 503, code: 'whatsapp_not_connected' });
+  }
+  const ok = await updateBookRequest(id, { status: 'confirmed' });
+  if (!ok) {
+    throw Object.assign(new Error('تعذّر حفظ التأكيد — أعد المحاولة.'), { status: 502, code: 'db_error' });
+  }
+  const session = getSession(jid);
+  const S = stringsFor(session.lang || 'ar');
+  await sendWhatsApp(jid, S.bookreqConfirmed);
+  void logBotMessage(maskJid(jid), 'out', 'text', S.bookreqConfirmed);
+  return { mask: row.sender_mask };
+}
+app.post('/book-requests/:id/confirm', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  const id = String(req.params.id || '');
+  if (!/^\d+$/.test(id)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_id', error: 'رقم الطلب غير صحيح.' });
+  }
+  try {
+    const r = await confirmBookRequestById(id);
+    return res.json({ ok: true, confirmed: true, already: !!r.already, mask: r.mask });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// POST /book-requests/:id/waiting — بانتظار العربون (ما في رسالة للزبون).
+async function waitBookRequestById(id) {
+  const row = await fetchBookRequestById(id);
+  if (!row) {
+    throw Object.assign(new Error('الطلب مش موجود.'), { status: 404, code: 'not_found' });
+  }
+  if (row.status === 'waiting') return { already: true, mask: row.sender_mask };
+  if (row.status === 'confirmed') {
+    throw Object.assign(new Error('الطلب اتأكّد أصلاً.'), { status: 400, code: 'already_done' });
+  }
+  const ok = await updateBookRequest(id, { status: 'waiting' });
+  if (!ok) {
+    throw Object.assign(new Error('تعذّر حفظ الحالة — أعد المحاولة.'), { status: 502, code: 'db_error' });
+  }
+  return { mask: row.sender_mask };
+}
+app.post('/book-requests/:id/waiting', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  const id = String(req.params.id || '');
+  if (!/^\d+$/.test(id)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_id', error: 'رقم الطلب غير صحيح.' });
+  }
+  try {
+    const r = await waitBookRequestById(id);
+    return res.json({ ok: true, waiting: true, already: !!r.already, mask: r.mask });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
 // GET /bot-state — حالة البوت للوحة التحكم.
 app.get('/bot-state', async (_req, res) => {
   const s = getConnectionState();
@@ -2124,6 +2680,7 @@ app.get('/bot-state', async (_req, res) => {
   const appointmentsNew = sbConfigured() ? await countAppointmentsNew() : null;
   const purchasesAwaiting = sbConfigured() ? await countPurchasesAwaitingConfirm() : null;
   const maintenanceNew = sbConfigured() ? await countMaintenanceNew() : null;
+  const bookRequestsNew = sbConfigured() ? await countBookRequestsNew() : null;
   return res.json({
     ok: true,
     connected: s.connected,
@@ -2134,6 +2691,7 @@ app.get('/bot-state', async (_req, res) => {
     appointmentsNew,
     purchasesAwaiting,
     maintenanceNew,
+    bookRequestsNew,
     mode: s.mode,
   });
 });
@@ -2206,12 +2764,38 @@ module.exports = {
   fetchPurchaseById,
   countPurchasesAwaitingConfirm,
   confirmPurchaseById,
+  // إحالات المسوّقين (affiliates) — نقرات روابط #/book/<id>?ref=
+  fetchReferrals,
   saveMaintenance,
   fetchMaintenance,
   fetchMaintenanceById,
   markMaintenanceFixed,
   countMaintenanceNew,
   fixMaintenanceById,
+  // طلبات الكتب (v1.5.0)
+  saveBookRequest,
+  updateBookRequest,
+  fetchBookRequests,
+  fetchBookRequestById,
+  countBookRequestsNew,
+  confirmBookRequestById,
+  waitBookRequestById,
+  handleBookRequestDeposit,
+  // تحليل صور الوصل (v1.5.0)
+  analyzeReceiptImage,
+  analyzeReceiptImageMsg,
+  setMediaDownloader,
+  // الاستلام التلقائي بعد 5 دقائق (v1.5.0)
+  setTakeoverDelayMs,
+  armHandoverTimer,
+  cancelHandoverTimer,
+  fireTakeover,
+  isOwnSentId,
+  trackOwnSentId,
+  // «اكتشف الكتب» + طلب كتاب (v1.5.0)
+  discoverLine,
+  extractBookRequestTitle,
+  takeExtraReply,
   isOwnerRequest,
   isWantBook,
   escalationLine,

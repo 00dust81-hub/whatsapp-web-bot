@@ -20,6 +20,10 @@ const {
   CODE_TEXT, requestPairingCode, setPairingCodeRequester, generatePairingCode,
   APPROVAL_TEXT, approveByMask, findJidByMask,
   parseSiteCode,
+  // v1.5.0
+  analyzeReceiptImage, setMediaDownloader, setTakeoverDelayMs, fireTakeover,
+  discoverLine, extractBookRequestTitle, takeExtraReply,
+  saveBookRequest, fetchBookRequests, countBookRequestsNew,
 } = require('./server.js');
 
 const CATALOG_PRICES = [3, 7, 8, 10, 12];
@@ -46,7 +50,7 @@ function fakeSupabase(url, opts) {
     const json = async () => fakeRpc(fn, body);
     return Promise.resolve({ ok: true, status: 200, json });
   }
-  if (typeof url === 'string' && url.includes('/rest/v1/bot_')) {
+  if (typeof url === 'string' && (url.includes('/rest/v1/bot_') || url.includes('/rest/v1/affiliate_'))) {
     const r = fakeRest(url, opts || {});
     if (r) return r;
   }
@@ -69,6 +73,14 @@ let fakePurchClock = Date.now();
 const fakeMaintenance = []; // {id, sender_mask, code, problem, status, created_at}
 let fakeMaintId = 0;
 let fakeMaintClock = Date.now();
+// (v1.5.0) طلبات الكتب الوهمية
+const fakeBookRequests = []; // {id, sender_mask, name, site_code, book_title, status, created_at}
+let fakeBookReqId = 0;
+let fakeBookReqClock = Date.now();
+// (affiliates) نقرات روابط المسوّقين الوهمية
+const fakeClicks = []; // {id, ref_code, book_id, created_at}
+let fakeClickId = 0;
+let fakeClickClock = Date.now();
 function fakeRest(url, opts) {
   const u = new URL(url);
   const method = (opts && opts.method) || 'GET';
@@ -207,6 +219,52 @@ function fakeRest(url, opts) {
       headers: { get: (n) => (String(n).toLowerCase() === 'content-range' ? range : null) },
     });
   }
+  if (table === 'bot_book_requests') {
+    if (method === 'POST') {
+      const rows = JSON.parse(opts.body);
+      const out = [];
+      for (const r of rows) {
+        fakeBookReqClock += 1000;
+        const row = {
+          id: ++fakeBookReqId,
+          sender_mask: r.sender_mask,
+          name: r.name,
+          site_code: r.site_code,
+          book_title: r.book_title,
+          status: r.status || 'pending',
+          created_at: new Date(fakeBookReqClock).toISOString(),
+        };
+        fakeBookRequests.push(row);
+        out.push(row);
+      }
+      return Promise.resolve({ ok: true, status: 201, json: async () => out, headers: noHeaders });
+    }
+    if (method === 'PATCH') {
+      const idEq = u.searchParams.get('id');
+      const id = idEq && idEq.startsWith('eq.') ? Number(idEq.slice(3)) : null;
+      const patch = JSON.parse(opts.body);
+      const row = fakeBookRequests.find((a) => a.id === id);
+      if (!row) return Promise.resolve({ ok: true, status: 200, json: async () => [], headers: noHeaders });
+      Object.assign(row, patch);
+      return Promise.resolve({ ok: true, status: 200, json: async () => [row], headers: noHeaders });
+    }
+    // GET — مع دعم id=eq. + status=eq. + count=exact + limit
+    let rows = [...fakeBookRequests];
+    const idEq = u.searchParams.get('id');
+    if (idEq && idEq.startsWith('eq.')) rows = rows.filter((r) => r.id === Number(idEq.slice(3)));
+    const statusEq = u.searchParams.get('status');
+    if (statusEq && statusEq.startsWith('eq.')) rows = rows.filter((r) => r.status === statusEq.slice(3));
+    const total = rows.length;
+    rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const limit = Number(u.searchParams.get('limit') || 100);
+    rows = rows.slice(0, limit);
+    const wantCount = ((opts && opts.headers && opts.headers.Prefer) || '').includes('count=exact');
+    const range = wantCount ? (total > 0 ? `0-${Math.min(rows.length, total) - 1}/${total}` : '*/0') : null;
+    return Promise.resolve({
+      ok: true, status: 200, json: async () => rows,
+      headers: { get: (n) => (String(n).toLowerCase() === 'content-range' ? range : null) },
+    });
+  }
   if (table === 'bot_messages') {
     if (method === 'POST') {
       const rows = JSON.parse(opts.body);
@@ -254,6 +312,16 @@ function fakeRest(url, opts) {
       ? [{ id: 1, paused: !!fakeSettings.paused, replies: fakeSettings.replies ?? null }]
       : [];
     return Promise.resolve({ ok: true, status: 200, json: async () => row, headers: noHeaders });
+  }
+  if (table === 'affiliate_clicks') {
+    // GET — مع دعم ref_code=eq. + limit، الأحدث أولاً
+    let rows = [...fakeClicks];
+    const refEq = u.searchParams.get('ref_code');
+    if (refEq && refEq.startsWith('eq.')) rows = rows.filter((r) => r.ref_code === decodeURIComponent(refEq.slice(3)));
+    rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const limit = Number(u.searchParams.get('limit') || 100);
+    rows = rows.slice(0, limit);
+    return Promise.resolve({ ok: true, status: 200, json: async () => rows, headers: noHeaders });
   }
   return null;
 }
@@ -1484,6 +1552,350 @@ async function check(name, fn) {
     assert.ok(!/token\s*[:=]/i.test(panel), 'اللوحة فيها توكن!');
   });
 
+  await check('affiliates: GET /referrals — نقرات روابط المسوّقين + فلترة بـ ref + حد limit', async () => {
+    // بذرة نقرات وهمية: مسوّقان، 3 نقرات
+    fakeClicks.length = 0;
+    const seed = [
+      { ref_code: 'ZR-AAAAAA', book_id: 'book-1' },
+      { ref_code: 'ZR-AAAAAA', book_id: 'book-2' },
+      { ref_code: 'ZR-BBBBBB', book_id: 'book-1' },
+    ];
+    for (const r of seed) {
+      fakeClickClock += 1000;
+      fakeClicks.push({ id: ++fakeClickId, ...r, created_at: new Date(fakeClickClock).toISOString() });
+    }
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const allRes = await realFetch(`${base}/referrals`);
+      assert.strictEqual(allRes.status, 200);
+      const all = await allRes.json();
+      assert.strictEqual(all.ok, true);
+      assert.strictEqual(all.total, 3);
+      assert.strictEqual(all.referrals.length, 3);
+      assert.deepStrictEqual(all.byRef, { 'ZR-AAAAAA': 2, 'ZR-BBBBBB': 1 });
+      // الأحدث أولاً
+      assert.strictEqual(all.referrals[0].ref_code, 'ZR-BBBBBB');
+
+      const oneRes = await realFetch(`${base}/referrals?ref=ZR-AAAAAA`);
+      const one = await oneRes.json();
+      assert.strictEqual(one.total, 2);
+      assert.ok(one.referrals.every((r) => r.ref_code === 'ZR-AAAAAA'));
+
+      const limRes = await realFetch(`${base}/referrals?limit=1`);
+      const lim = await limRes.json();
+      assert.strictEqual(lim.referrals.length, 1);
+      assert.strictEqual(lim.total, 1);
+
+      const noneRes = await realFetch(`${base}/referrals?ref=ZR-ZZZZZZ`);
+      const none = await noneRes.json();
+      assert.strictEqual(none.total, 0);
+      assert.deepStrictEqual(none.byRef, {});
+    } finally {
+      srv.close();
+    }
+  });
+
+  // ── v1.5.0: كتاب مش موجود + طلب كتاب + اكتشف الكتب + تحليل الوصل + استلام تلقائي ──
+  await check('v1.5.0: كتاب مش موجود — «هل يوجد كتاب السحر الأسود» → «لسا لا يوجد» + بداية طلب الكتاب', async () => {
+    const r = await buildReply('هل يوجد كتاب السحر الأسود', 't-bookreq-1');
+    assert.ok(r.includes('لسا لا يوجد'), `الرد: ${r}`);
+    assert.ok(r.includes('السحر الاسود'), 'لازم يذكر اسم الكتاب اللي انطلب');
+    assert.ok(!r.includes('ما بعرف'), 'ممنوع «ما بعرف»');
+    assert.ok(!r.includes('1. فإنك بأعيننا'), 'لازم ما يعرض قائمة الكتب بدل طلب الكتاب');
+    // كتاب موجود لسا بيرد عادي — «هل يوجد كتاب ايمان» بيرد بكتب الإيمان مش بطلب كتاب
+    const r2 = await buildReply('هل يوجد كتاب ايمان', 't-bookreq-2');
+    assert.ok(r2.includes('فإنك بأعيننا'), `الرد: ${r2}`);
+    assert.ok(!r2.includes('لسا لا يوجد'), 'كتاب الإيمان موجود — ما لازم يبدأ طلب كتاب');
+  });
+
+  await check('v1.5.0: طلب كتاب — التدفق كامل (كتاب → اسم «أحمد» → شفرة → استلام + عربون) + حفظ بالجدول', async () => {
+    fakeBookRequests.length = 0;
+    const jid = '970599000104@s.whatsapp.net';
+    let r = await buildReply('هل يوجد كتاب السحر الأسود', jid);
+    assert.ok(r.includes('لسا لا يوجد'), `الرد: ${r}`);
+    // الاسم «أحمد» نفسه — لازم يتسجّل كاسم زبون، مش يتحوّل لصاحب المتجر
+    r = await buildReply('أحمد', jid);
+    assert.ok(r.includes('شفرتك'), `الرد: ${r}`);
+    assert.ok(!r.includes('جاري'), 'الاسم «أحمد» ما لازم يتحوّل لصاحب المتجر');
+    r = await buildReply('1234567890', jid);
+    assert.ok(r.includes('تم استلام طلبك يرجى الانتظار'), `الرد: ${r}`);
+    const extra = takeExtraReply(jid);
+    assert.ok(extra && extra.includes('نصف المبلغ'), `الرسالة التانية (العربون): ${extra}`);
+    assert.ok(extra.includes('0599624258'), 'العربون لازم يذكر رقم الدفع');
+    assert.strictEqual(fakeBookRequests.length, 1, 'لازم صف طلب كتاب واحد');
+    assert.strictEqual(fakeBookRequests[0].book_title, 'السحر الاسود');
+    assert.strictEqual(fakeBookRequests[0].name, 'أحمد');
+    assert.strictEqual(fakeBookRequests[0].site_code, '1234567890');
+    assert.strictEqual(fakeBookRequests[0].status, 'pending');
+    assert.strictEqual(fakeBookRequests[0].sender_mask, '0104', 'القناع لازم آخر 4 أرقام بس');
+    // العربون بكلام «تم التحويل» → الحالة deposit
+    r = await buildReply('تم التحويل', jid);
+    assert.ok(r.includes('تم استلام طلبك، طلبك جاري المعاينة والتحقق منه'), `الرد: ${r}`);
+    assert.ok(!r.includes('تم تأكيد الدفع'), 'ممنوع ادّعاء تأكيد الدفع من كلام الزبون');
+    assert.strictEqual(fakeBookRequests[0].status, 'deposit');
+  });
+
+  await check('v1.5.0: طلب كتاب — «اطلب كتاب» + شفرة غلط → بيطلبها تاني + إلغاء', async () => {
+    fakeBookRequests.length = 0;
+    const jid = 't-bookreq-cancel';
+    let r = await buildReply('اطلب كتاب', jid);
+    assert.ok(r.includes('شو اسم الكتاب'), `الرد: ${r}`);
+    r = await buildReply('كتاب الطبخ', jid);
+    assert.ok(r.includes('شو اسمك'), `الرد: ${r}`);
+    r = await buildReply('سارة', jid);
+    assert.ok(r.includes('شفرتك'), `الرد: ${r}`);
+    r = await buildReply('123', jid);
+    assert.ok(r.includes('عشرة أرقام'), `شفرة غلط لازم يطلبها تاني: ${r}`);
+    r = await buildReply('بطلت', jid);
+    assert.ok(r.includes('ألغيت طلب الكتاب'), `الرد: ${r}`);
+    assert.strictEqual(fakeBookRequests.length, 0, 'طلب ملغي ما لازم ينحفظ');
+  });
+
+  await check('v1.5.0: طلب كتاب — شراء جديد وسط التدفق بيلغي الطلب وبيبدأ الشراء', async () => {
+    fakeBookRequests.length = 0;
+    const jid = 't-bookreq-purchase';
+    let r = await buildReply('هل يوجد كتاب الطبخ', jid);
+    assert.ok(r.includes('لسا لا يوجد'), `الرد: ${r}`);
+    r = await buildReply('بدي اشتري', jid);
+    assert.ok(r.includes('هل تريد حجز كتابك وشرائه'), `الرد: ${r}`);
+    assert.strictEqual(fakeBookRequests.length, 0, 'طلب الكتاب لازم يتلغى لما يبدأ الشراء');
+  });
+
+  await check('v1.5.0: «اكتشف الكتب» — بيظهر مرتين بس بكل محادثة وبعدين بيختفي', async () => {
+    const jid = 't-discover-1';
+    const r1 = await buildReply('مرحبا', jid);
+    assert.ok(r1.includes('ادخل واكتشف الكتب'), 'أول رد لازم فيه الاقتراح');
+    const r2 = await buildReply('الكتب', jid);
+    assert.ok(r2.includes('ادخل واكتشف الكتب'), 'تاني رد لازم فيه الاقتراح');
+    const r3 = await buildReply('كم سعر الأول', jid);
+    assert.ok(!r3.includes('ادخل واكتشف الكتب'), 'تالت رد لازم ما فيه الاقتراح');
+    const r4 = await buildReply('مرحبا', jid);
+    assert.ok(!r4.includes('ادخل واكتشف الكتب'), 'رابع رد لازم ما فيه الاقتراح');
+    // محادثة تانية (مرسل تاني) — العداد مستقل
+    const r5 = await buildReply('مرحبا', 't-discover-2');
+    assert.ok(r5.includes('ادخل واكتشف الكتب'), 'مرسل جديد لازم يشوف الاقتراح');
+  });
+
+  await check('v1.5.0: تحليل صورة الوصل — Vision ناجح (mock) → تفاصيل دقيقة بدون ادّعاء تأكيد', async () => {
+    const realFetchFn = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (typeof url === 'string' && url.includes('text.pollinations.ai')) {
+        return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'المبلغ: 10 شيكل — جوال باي — التاريخ: 30 تشرين الثاني 2026 — الرقم: 0599624258' } }] }) };
+      }
+      return fakeSupabase(url, opts);
+    };
+    try {
+      const analysis = await analyzeReceiptImage(Buffer.from('fake-jpeg-bytes'));
+      assert.ok(analysis && analysis.includes('10 شيكل'), `التحليل: ${analysis}`);
+      assert.ok(analysis.includes('جوال باي'), `التحليل: ${analysis}`);
+      assert.ok(!analysis.includes('تم تأكيد الدفع'), 'التحليل ممنوع يدّعي تأكيد الدفع');
+    } finally {
+      globalThis.fetch = realFetchFn;
+    }
+  });
+
+  await check('v1.5.0: تحليل صورة الوصل — Vision مرفوض (402) → null + الرد العام الصادق (تدفق عربون كامل بصورة)', async () => {
+    setMediaDownloader(async () => Buffer.from('fake-jpeg-bytes'));
+    const realFetchFn = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (typeof url === 'string' && url.includes('text.pollinations.ai')) {
+        return { ok: false, status: 402, json: async () => ({}) };
+      }
+      return fakeSupabase(url, opts);
+    };
+    try {
+      const analysis = await analyzeReceiptImage(Buffer.from('fake-jpeg-bytes'));
+      assert.strictEqual(analysis, null, 'لما Vision يرفض (402)، التحليل لازم يكون null');
+      // التدفق كامل: طلب كتاب → عربون بصورة وصل → الرد العام بدون تفاصيل مخترعة
+      fakeBookRequests.length = 0;
+      const jid = '970599000105@s.whatsapp.net';
+      await buildReply('هل يوجد كتاب الطبخ الصحي', jid);
+      await buildReply('سارة', jid);
+      await buildReply('0987654321', jid);
+      assert.strictEqual(fakeBookRequests.length, 1);
+      sent.length = 0;
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { imageMessage: { caption: '' } } });
+      assert.ok(sent.some((s) => s.body.includes('تم استلام طلبك، طلبك جاري المعاينة والتحقق منه')), `الردود: ${JSON.stringify(sent.map((s) => s.body))}`);
+      assert.ok(!sent.some((s) => s.body.includes('تم تأكيد الدفع')), 'ممنوع ادّعاء تأكيد الدفع');
+      assert.strictEqual(fakeBookRequests[0].status, 'deposit');
+    } finally {
+      globalThis.fetch = realFetchFn;
+      setMediaDownloader(null);
+    }
+  });
+
+  await check('v1.5.0: صورة وصل شراء — التحليل بيتلحق بالرد العام (mock) + الحالة awaiting_confirm', async () => {
+    fakePurchases.length = 0;
+    const jid = '970599000107@s.whatsapp.net';
+    await buildReply('بدي اشتري', jid);
+    await buildReply('1', jid);
+    await buildReply('1', jid);
+    await buildReply('1', jid);
+    const askReceipt = await buildReply('تم التحويل', jid);
+    assert.ok(askReceipt.includes('صورة الوصل'), `الرد: ${askReceipt}`);
+    setMediaDownloader(async () => Buffer.from('fake-jpeg-bytes'));
+    const realFetchFn = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (typeof url === 'string' && url.includes('text.pollinations.ai')) {
+        return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'المبلغ: 7 شيكل — جوال باي — الرقم: 0599624258' } }] }) };
+      }
+      return fakeSupabase(url, opts);
+    };
+    try {
+      sent.length = 0;
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { imageMessage: { caption: '' } } });
+      const body = sent.map((s) => s.body).join('\n');
+      assert.ok(body.includes('وصل الإيصال'), `الرد: ${body}`);
+      assert.ok(body.includes('7 شيكل'), 'لازم تفاصيل التحليل تظهر بالرد');
+      assert.ok(body.includes('اللي شفته بالصورة'), `الرد: ${body}`);
+      assert.ok(!body.includes('تم تأكيد الدفع'), 'ممنوع ادّعاء تأكيد الدفع');
+      assert.strictEqual(fakePurchases[0].status, 'awaiting_confirm');
+    } finally {
+      globalThis.fetch = realFetchFn;
+      setMediaDownloader(null);
+    }
+  });
+
+  await check('v1.5.0: الحارس — تحليل فيه مبلغ غير كتالوجي بيمر (allowAnyPrice)، وادّعاء الدفع بيرفض', async () => {
+    const ok = aiGuard('المبلغ: 17 شيكل — جوال باي — التاريخ: 30 تشرين الثاني 2026', { allowAnyPrice: true });
+    assert.ok(ok && ok.includes('17 شيكل'), `الحارس رفض تحليل سليم: ${ok}`);
+    const bad = aiGuard('المبلغ: 17 شيكل — تم تأكيد الدفع ✅', { allowAnyPrice: true });
+    assert.strictEqual(bad, null, 'ادّعاء تأكيد الدفع لازم يترفض حتى بالتحليل');
+    const bad2 = aiGuard('المبلغ: 17 شيكل', null);
+    assert.strictEqual(bad2, null, 'بدون allowAnyPrice، مبلغ غير كتالوجي لازم يترفض');
+  });
+
+  await check('v1.5.0: استلام تلقائي — أحمد بيرد خلال دقيقتين → البوت بيضل ساكت، وبعد 5 دقائق صمت بيرجع', async () => {
+    setTakeoverDelayMs(150);
+    try {
+      sent.length = 0;
+      const jid = '970599000101@s.whatsapp.net';
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'بدي صاحب المتجر' } });
+      assert.ok(sent.some((s) => s.body.startsWith('جاري')), 'لازم البوت يقول «جاري»');
+      sent.length = 0;
+      await new Promise((r) => setTimeout(r, 50));
+      // أحمد بيرد من تلفونه — البوت ما بيرد على رسالته
+      await handleIncoming({ key: { remoteJid: jid, fromMe: true, id: '3EB0AAAA0001' }, message: { conversation: 'أهلاً فيك، شو بدك؟' } });
+      assert.strictEqual(sent.length, 0, 'البوت لازم ما يرد على رسالة أحمد');
+      // الزبون بيرد — البوت لسا ساكت (أحمد عم يحكي)
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'بدي كتاب فإنك بأعيننا' } });
+      assert.strictEqual(sent.length, 0, 'البوت لازم يضل ساكت وأحمد عم يحكي');
+      // العد بيخلص (150ms من رسالة أحمد) والزبون لسا بستنى → البوت بيرجع
+      // (الانتظار 400ms — هامش واسع عشان ما يصير سباق توقيت تحت الحمل)
+      await new Promise((r) => setTimeout(r, 400));
+      assert.ok(sent.some((s) => s.body.includes('لسا معك')), `البوت لازم يرجع بعد الصمت: ${JSON.stringify(sent.map((s) => s.body))}`);
+    } finally {
+      setTakeoverDelayMs(5 * 60 * 1000);
+    }
+  });
+
+  await check('v1.5.0: استلام تلقائي — 5 دقائق صمت بدون رد أحمد → البوت بيرجع، وبعدها بيرد عادي', async () => {
+    setTakeoverDelayMs(120);
+    try {
+      sent.length = 0;
+      const jid = '970599000102@s.whatsapp.net';
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'بدي صاحب المتجر' } });
+      assert.ok(sent.some((s) => s.body.startsWith('جاري')), 'لازم البوت يقول «جاري»');
+      sent.length = 0;
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'لسا هون؟' } });
+      assert.strictEqual(sent.length, 0, 'البوت لازم يسكت بعد «جاري»');
+      await new Promise((r) => setTimeout(r, 400));
+      assert.ok(sent.some((s) => s.body.includes('لسا معك')), 'البوت لازم يرجع بعد الصمت');
+      sent.length = 0;
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'بدي كتاب' } });
+      assert.ok(sent.length > 0, 'بعد الاستلام البوت لازم يرد عادي');
+    } finally {
+      setTakeoverDelayMs(5 * 60 * 1000);
+    }
+  });
+
+  await check('v1.5.0: استلام تلقائي — أحمد رد والزبون ما كتب شي → ما في متابعة', async () => {
+    setTakeoverDelayMs(100);
+    try {
+      sent.length = 0;
+      const jid = '970599000103@s.whatsapp.net';
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'بدي صاحب المتجر' } });
+      sent.length = 0;
+      await handleIncoming({ key: { remoteJid: jid, fromMe: true, id: '3EB0BBBB0002' }, message: { conversation: 'تفضل' } });
+      await new Promise((r) => setTimeout(r, 350));
+      assert.strictEqual(sent.length, 0, 'ما لازم يبعت متابعة إذا الزبون ما بستنى رد');
+    } finally {
+      setTakeoverDelayMs(5 * 60 * 1000);
+    }
+  });
+
+  await check('v1.5.0: /book-requests + confirm + waiting — اللوحة (HTTP)', async () => {
+    fakeBookRequests.length = 0;
+    const jid = '970599000106@s.whatsapp.net';
+    await buildReply('مرحبا', jid); // جلسة عشان findJidByMask يلاقي المحادثة
+    const id = await saveBookRequest('0106', 'ليلى', '1122334455', 'كتاب الطبخ');
+    assert.ok(id, 'لازم ينحفظ الطلب');
+    const id2 = await saveBookRequest('0106', 'ليلى', '1122334455', 'كتاب الصيد');
+    assert.ok(id2, 'لازم ينحفظ الطلب التاني');
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const listRes = await realFetch(`${base}/book-requests`);
+      assert.strictEqual(listRes.status, 200);
+      const listBody = await listRes.json();
+      assert.strictEqual(listBody.requests.length, 2);
+      assert.ok(!JSON.stringify(listBody).includes('970599000106'), 'الرقم الكامل ظهر في الرد!');
+      const badId = await realFetch(`${base}/book-requests/abc/confirm`, { method: 'POST' });
+      assert.strictEqual(badId.status, 400);
+      const missing = await realFetch(`${base}/book-requests/999/confirm`, { method: 'POST' });
+      assert.strictEqual(missing.status, 404);
+      sent.length = 0;
+      const okRes = await realFetch(`${base}/book-requests/${id}/confirm`, { method: 'POST' });
+      assert.strictEqual(okRes.status, 200);
+      assert.strictEqual((await okRes.json()).confirmed, true);
+      assert.strictEqual(fakeBookRequests.find((r) => r.id === id).status, 'confirmed');
+      assert.strictEqual(sent.length, 1, 'لازم رسالة واتساب واحدة للزبون');
+      assert.strictEqual(sent[0].jid, jid);
+      assert.ok(sent[0].body.includes('تم تأكيد طلب كتابك'), `الرسالة: ${sent[0].body}`);
+      // تأكيد تاني → already
+      const againRes = await realFetch(`${base}/book-requests/${id}/confirm`, { method: 'POST' });
+      assert.strictEqual((await againRes.json()).already, true);
+      // waiting — بلا رسالة للزبون
+      sent.length = 0;
+      const waitRes = await realFetch(`${base}/book-requests/${id2}/waiting`, { method: 'POST' });
+      assert.strictEqual(waitRes.status, 200);
+      assert.strictEqual(fakeBookRequests.find((r) => r.id === id2).status, 'waiting');
+      assert.strictEqual(sent.length, 0, 'waiting ما لازم يبعت رسالة');
+      // العداد — التاني waiting والأول confirmed → صفر pending
+      assert.strictEqual(await countBookRequestsNew(), 0);
+      const id3 = await saveBookRequest('0106', 'ليلى', '1122334455', 'كتاب جديد');
+      assert.ok(id3);
+      assert.strictEqual(await countBookRequestsNew(), 1);
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.0: اللوحة — قسم «طلبات الكتب» + زر تأكيد + عداد جديد', async () => {
+    const panel = fs.readFileSync(path.join(__dirname, 'bot-panel', 'index.html'), 'utf8');
+    assert.ok(panel.includes('📚 طلبات الكتب'), 'اللوحة ما فيها قسم طلبات الكتب');
+    assert.ok(panel.includes('/book-requests'), 'اللوحة ما بتنادي /book-requests');
+    assert.ok(panel.includes('تأكيد الطلب'), 'اللوحة ما فيها زر تأكيد الطلب');
+    assert.ok(panel.includes('bookRequestsNew'), 'اللوحة ما فيها عداد طلبات الكتب الجديدة');
+    assert.ok(panel.includes('loadBookRequests()'), 'اللوحة ما بتحمّل طلبات الكتب عند الفتح');
+    // نسخة gh-pages-shell لازم تضل مطابقة
+    const shellPanel = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'whacka-rescue', 'gh-pages-shell', 'bot-panel', 'index.html'), 'utf8');
+    assert.strictEqual(shellPanel, panel, 'نسختا اللوحة مش متطابقتين!');
+  });
+
+  await check('v1.5.0: تحليل صورة الوصل — فحص حي (يتخطى إذا الحد اليومي واصل 402)', async () => {
+    const buf = Buffer.from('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lSrjAAZWwAOK3qACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKyr/wAO6NfRaxFd2XnJrNv9mvw0j/vothTZ1+UbWb7uOST1Oa1aKAOan8CeFZ7Kezm0svBPbahayqbmXLRX8olu1zuz+8dQ2eq9FKjiln8DeFZ7+8vLjShM14syzRSTyPAfOXbKwhLeWrOuQzKoJy2Tyc9JRQBy1j8PvClm9zJHYXUsty9k80tzqFxPI5s5jNbZaSRj8jnOM89DkcVZ1Pwb4d1Caea4tJ1mm1Aak80F7NDILkWwtfMV43DL+5ATCkAjORkknoKKAKesaZY6vaJa6hB50MdzBdKu9lxLDKk0TZBB4eNDjocYOQSKoWnhTQbXxDJr8Fiy38jO+4zyGNXcAO6xFvLR2CjLKoJ5yTk1t0UAc54h8DeFfEGka1pOsaUt1Z65cJc6jGZpF86VI4o1YMrAphIYx8pH3fc5l1Hwf4ev3upbiylWa6vl1CSaG6lhlW4WBIBIjowaM+UiodhAIznO453qKAKejaZY6PpsWnadB5NtFuKruLElmLMzMxJZmYlixJJJJJJNXKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKK86+KPhrw5qfjTwHc6l4f0m9muNdkhmkuLOORpIxpl8wRiwJKhlUgHjIB7UAei0V5H8MfFWo6lr+hWN34lWU3WnST6lpiw28Y0y9XAWwAVAwG1p22sS/8Aom7O0sDhXIjOt3AsmRfGB1XXf7WKozXA07ybr7KZAoLmL/jw2DB5+6Cc0Ae80V88Wsmhw6BBY20HgmfRLC5sJbi7s7f7NpV/vguU+zXkg8zDRsI33sCN7wgouTWVqiaivhkGSPSZNYutJuF8NQXZkRrVjfXRtX08FSXcxvbAr8hREhJJGRQB9OUV4f4Zl8r4ofaNTm0ttWk1nVo7vydyahZ2SicwS3DliDbeUkAVSoAZo2DE5FSeA7qCTw94k1j4XLa3ou1tLOztLO6geZEQurajOruo86QOzYchnEMe4glgoB7ZRXzTaHwuPh5YeGdVlGk6rNq2uWemPrV/CDYR/wBpSmS+372BnjwEVs7jJnHyFnrY12SCy1jxYtpZaNq+sX51dJU021aLW7JBaytHJ5zZYKwSOJcJjdLGVZgcUAe/UV5N8BYoIdZ8QpZX2g31p9k08ibw/afZtO8zE29Qm9/34+Uu27lWhBCkV6zQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAH/9k=', 'base64');
+    const analysis = await analyzeReceiptImage(buf);
+    if (analysis === null) {
+      console.log('    (تخطّي: Vision مش متاح هلأ — الحد اليومي 402 أو الشبكة)');
+      return; // ما بيفشل الاختبار — الحد المجاني بيتجدد 00:00 UTC
+    }
+    assert.ok(typeof analysis === 'string' && analysis.length > 0, 'التحليل الحي لازم يرجع نص');
+    assert.ok(!/تم تاكيد الدفع|الوصل صحيح/.test(analysis), 'التحليل الحي ممنوع يدّعي تأكيد');
+  });
   console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);
   process.exit(fail ? 1 : 0);
 })();
