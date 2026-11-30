@@ -35,6 +35,23 @@ const {
 
 const REPLIES = JSON.parse(fs.readFileSync(path.join(__dirname, 'replies.json'), 'utf8'));
 
+// ── التاريخ (بتوقيت فلسطين — للمسابقة وحقائق الذكاء) ───────────────────
+const AR_MONTHS = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];
+function todayParts() {
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hebron', year: 'numeric', month: '2-digit', day: '2-digit' });
+  const parts = fmt.formatToParts(new Date());
+  const get = (t) => parts.find((p) => p.type === t).value;
+  return { y: Number(get('year')), m: Number(get('month')), d: Number(get('day')) };
+}
+function todayIso() {
+  const p = todayParts();
+  return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+}
+function todayAr() {
+  const p = todayParts();
+  return `${p.d} ${AR_MONTHS[p.m - 1]} ${p.y}`;
+}
+
 // ── الردود الفعّالة (v1.2.0 — لوحة التحكم) ─────────────────────────────
 // ACTIVE = الردود اللي البوت بيستخدمها هلأ: بتبدأ من replies.json، ولو في
 // نسخة محفوظة بجدول bot_settings (Supabase) بتتغلّب عليها. D = القيم
@@ -57,14 +74,63 @@ function derive(r) {
     .replaceAll('{store_url}', storeUrl)
     .replaceAll('{pay_number}', payNumber)
     .replaceAll('{contest_end}', contestEnd);
+  // (v1.3.0) حالة المسابقة من تاريخ اليوم — النص بيتبدّل لوحده بعد انتهائها
+  const contestEndIso = r.contest_end_iso || '';
+  const contestOpen = contestEndIso ? (todayIso() <= contestEndIso) : true;
+  // (v1.3.0) خريطة المواضيع من الكتب نفسها: كلمة مفتاحية (مطبّعة) → أرقام الكتب
+  // (الأطول أولاً: «تطوير ذات» قبل «تطوير»؛ وكل كتاب بيحتفظ بتهجئة الكلمة الأصلية كعنوان)
+  const topicsMap = new Map();
+  const sortedTopics = [];
+  books.forEach((b) => {
+    (b.topics || []).forEach((kw) => {
+      const k = normalize(String(kw || ''));
+      if (!k) return;
+      if (!topicsMap.has(k)) {
+        topicsMap.set(k, { books: [], label: String(kw) });
+        sortedTopics.push(k);
+      }
+      if (!topicsMap.get(k).books.includes(b.n)) topicsMap.get(k).books.push(b.n);
+    });
+  });
+  sortedTopics.sort((a, b) => b.length - a.length);
+  const en = r.en || {};
+  const enFill = (tpl) => String(tpl || '')
+    .replaceAll('{store_url}', storeUrl)
+    .replaceAll('{pay_number}', payNumber)
+    .replaceAll('{contest_end}', contestEnd);
+  // (v1.3.0) حزمة الردود الإنجليزية — نفس مفاتيح الحزمة العربية
+  const enBundle = {
+    greeting: en.greeting || '',
+    bookList: enFill(en.book_list_intro) + '\n' +
+      books.map((b) => `${b.n}. ${b.title} — ${b.price} shekels`).join('\n') +
+      `\n\nStore: ${storeUrl}`,
+    bookListSuffix: enFill(en.book_list_suffix),
+    buySteps: enFill(en.buy_steps),
+    couponText: enFill(en.coupon),
+    contestText: contestOpen ? enFill(en.contest) : enFill(en.contest_ended || en.contest),
+    hoursText: enFill(en.hours),
+    fallbackText: enFill(en.fallback),
+    storeLinkText: enFill(en.store_link),
+    deliveryText: enFill(en.delivery),
+    receiptAck: enFill(en.receipt_ack),
+    bookDetailTpl: enFill(en.book_detail),
+    bookingAskName: enFill(en.booking_ask_name),
+    bookingAskDay: enFill(en.booking_ask_day),
+    bookingSaved: enFill(en.booking_saved),
+    bookingInfo: enFill(en.booking_info),
+    bookingCancelled: enFill(en.booking_cancelled),
+    topicIntro: enFill(en.topic_intro),
+    notFound: enFill(en.not_found),
+  };
   return {
-    replies: r, books, storeUrl, payNumber, contestEnd, couponCode, couponPercent,
-    validPrices,
+    replies: r, books, storeUrl, payNumber, contestEnd, contestEndIso, contestOpen, couponCode, couponPercent,
+    validPrices, topicsMap, sortedTopics, en: enBundle,
     bookList: fill2(r.replies && r.replies.book_list_intro) + '\n' +
       books.map((b) => `${b.n}. ${b.title} — ${b.price} شيكل`).join('\n') +
       `\n\nالمتجر: ${storeUrl}`,
+    bookListSuffix: fill2(r.replies && r.replies.book_list_suffix),
     buySteps: fill2(r.replies && r.replies.buy_steps),
-    contestText: fill2(r.replies && r.replies.contest),
+    contestText: contestOpen ? fill2(r.replies && r.replies.contest) : fill2(r.replies && (r.replies.contest_ended || r.replies.contest)),
     hoursText: (r.replies && r.replies.hours) || '',
     couponText: fill2(r.replies && r.replies.coupon),
     fallbackText: fill2(r.replies && r.replies.fallback),
@@ -85,9 +151,14 @@ function syncFacts(r) {
   const books = Array.isArray(r.books) ? r.books : [];
   const couponCode = typeof r.coupon_code === 'string' && r.coupon_code.trim() ? r.coupon_code.trim() : 'SALAH';
   const couponPercent = typeof r.coupon_percent === 'number' && Number.isFinite(r.coupon_percent) ? r.coupon_percent : 20;
-  const lines = books.map((b) => `${b.n}. ${b.title} — ${b.price} شيكل`).join('\n');
+  // (v1.3.0) الكتالوج الكامل: العنوان + السعر + التصنيف + سطر وصف واحد لكل كتاب
+  const lines = books.map((b) => {
+    const cat = b.category ? ` — ${b.category}` : '';
+    const desc = b.desc ? `: ${b.desc}` : '';
+    return `${b.n}. ${b.title} — ${b.price} شيكل${cat}${desc}`;
+  }).join('\n');
   r.ai = r.ai || {};
-  r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، ثم إرسال صورة وصل الدفع على الواتساب، ويتم التحقق وإرسال الكتاب.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nالرد على مدار الساعة (24/7).`;
+  r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، ثم إرسال صورة وصل الدفع على الواتساب، ويتم التحقق وإرسال الكتاب.\nالتوصيل: الكتب رقمية (PDF) — ما في توصيل فيزيائي؛ الكتاب بينبعت على الواتساب بعد الدفع.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nالرد على مدار الساعة (24/7).`;
   if (r.replies && typeof r.replies.coupon === 'string') {
     // حدّث كود الكوبون ونسبة الخصم بالنص إذا كانوا بالصيغة المعروفة
     r.replies.coupon = r.replies.coupon
@@ -117,6 +188,9 @@ function validateReplies(r) {
   for (const b of r.books) {
     if (!b || typeof b.title !== 'string' || !b.title.trim()) throw bad('كل كتاب لازم يكون إلو عنوان (title).');
     if (typeof b.price !== 'number' || !Number.isFinite(b.price) || b.price <= 0) throw bad(`سعر كتاب «${(b && b.title) || '?'}» لازم يكون رقم أكبر من صفر.`);
+    if (b.topics !== undefined && (!Array.isArray(b.topics) || b.topics.some((t) => typeof t !== 'string' || !t.trim()))) {
+      throw bad(`مواضيع كتاب «${b.title}» (topics) لازم تكون قائمة كلمات نصية.`);
+    }
   }
   if (!r.replies || typeof r.replies.fallback !== 'string' || !r.replies.fallback.trim()) throw bad('الرد الاحتياطي (replies.fallback) مطلوب وما بيصير يكون فاضي.');
   if (r.coupon_percent !== undefined && (typeof r.coupon_percent !== 'number' || r.coupon_percent < 0 || r.coupon_percent > 100)) throw bad('نسبة الكوبون (coupon_percent) لازم تكون رقم بين 0 و 100.');
@@ -181,8 +255,37 @@ function fill(tpl) {
     .replaceAll('{pay_number}', D.payNumber)
     .replaceAll('{contest_end}', D.contestEnd);
 }
-function bookDetail(book) {
-  return fill(D.replies.replies.book_detail)
+
+// (v1.3.0) حزمة الردود حسب اللغة — نفس المفاتيح للعربي والإنجليزي.
+// 'ar-formal' (فصحى) بيستخدم الحزمة العربية؛ الذكاء بياخد تعليم الفصحى من الـ prompt.
+function stringsFor(lang) {
+  if (lang === 'en' && D.en) return D.en;
+  return {
+    greeting: D.greetingText,
+    bookList: D.bookList,
+    bookListSuffix: D.bookListSuffix,
+    buySteps: D.buySteps,
+    couponText: D.couponText,
+    contestText: D.contestText,
+    hoursText: D.hoursText,
+    fallbackText: D.fallbackText,
+    storeLinkText: fill(D.replies.replies.store_link),
+    deliveryText: fill(D.replies.replies.delivery || ''),
+    receiptAck: fill(D.replies.replies.receipt_ack),
+    bookDetailTpl: D.replies.replies.book_detail,
+    bookingAskName: fill(D.replies.replies.booking_ask_name || ''),
+    bookingAskDay: fill(D.replies.replies.booking_ask_day || ''),
+    bookingSaved: fill(D.replies.replies.booking_saved || ''),
+    bookingInfo: fill(D.replies.replies.booking_info || ''),
+    bookingCancelled: fill(D.replies.replies.booking_cancelled || ''),
+    topicIntro: fill(D.replies.replies.topic_intro || ''),
+    notFound: fill(D.replies.replies.not_found || ''),
+  };
+}
+
+function bookDetail(book, S) {
+  const tpl = (S && S.bookDetailTpl) || D.replies.replies.book_detail;
+  return fill(tpl)
     .replaceAll('{title}', book.title)
     .replaceAll('{price}', String(book.price));
 }
@@ -190,8 +293,12 @@ function bookDetail(book) {
 const sessions = new Map();
 const testSessions = new Map(); // جلسات محادثة الاختبار من لوحة التحكم (ما بتمس واتساب)
 function getSession(sender, store = sessions) {
-  if (!store.has(sender)) store.set(sender, { state: 'idle', greeted: false });
-  return store.get(sender);
+  // (v1.3.0) history = آخر 6 تبادلات (زبون+بوت)؛ lastBook/lastTopicBooks =
+  // سياق المحادثة لأسئلة المتابعة («وكم سعره؟» / «بدي إياه» / «الأول»)
+  if (!store.has(sender)) store.set(sender, { state: 'idle', greeted: false, history: [], lastBook: null, lastTopicBooks: null, lang: 'ar', booking: null });
+  const s = store.get(sender);
+  if (!Array.isArray(s.history)) s.history = [];
+  return s;
 }
 
 function normalize(text) {
@@ -205,18 +312,124 @@ function normalize(text) {
     .trim();
 }
 
+// (v1.3.0) لغة الزبون من رسالته: إنجليزي (حروف لاتينية بس) / شامي (كلمات
+// لهجة) / فصحى (صيغ رسمية) / شامي افتراضياً (جمهور المتجر فلسطيني).
+function detectLang(rawText) {
+  const text = String(rawText || '');
+  const hasArabic = /[\u0600-\u06FF]/.test(text);
+  const hasLatin = /[a-zA-Z]/.test(text);
+  if (!hasArabic && hasLatin) return 'en';
+  const t = normalize(text);
+  if (/(^| )(بدي|شو|هاد|هادا|هيك|لسا|وين|ليش|هلا|هلق|عم|انتا|انتي)( |$)/.test(t)) return 'ar';
+  if (/(اريد|ارغب|من فضلك|لو سمحت|هل يمكن|اود|يرجى|اتفضل)/.test(t)) return 'ar-formal';
+  return 'ar';
+}
+
+// (v1.3.0) المواضيع: كلمة مفتاحية → كتبها (من خريطة D المشتقة من الكتب).
+// بيرجع {books:[أرقام], label} أو null. الإنجليزي من r.en.topics.
+function matchTopic(text, rawText, lang) {
+  if (lang === 'en') {
+    const topics = (D.replies.en && D.replies.en.topics) || {};
+    const lower = String(rawText || '').toLowerCase();
+    const keys = Object.keys(topics).sort((a, b) => b.length - a.length);
+    for (const k of keys) {
+      if (k && lower.includes(k.toLowerCase())) {
+        const nums = [...new Set(topics[k])].filter((n) => D.books[n - 1]).sort((a, b) => a - b);
+        if (nums.length) return { books: nums, label: k };
+      }
+    }
+    return null;
+  }
+  for (const k of D.sortedTopics) {
+    if (k && text.includes(k)) {
+      const entry = D.topicsMap.get(k);
+      const nums = [...entry.books].sort((a, b) => a - b);
+      if (nums.length) return { books: nums, label: entry.label };
+    }
+  }
+  return null;
+}
+
+// (v1.3.0) أسئلة المتابعة من سياق المحادثة: «وكم سعره؟» / «بدي إياه» /
+// «الأول» / «التاني» — بتحل من آخر كتاب أو آخر قائمة مواضيع. بترجع الرد أو null.
+// حارس: رسالة فيها موضوع أو «كتاب» جديد مش متابعة — خلّي فروع المواضيع
+// والعناوين تتعامل معها.
+function resolveFollowUp(text, rawText, session) {
+  const lang = session.lang || 'ar';
+  if (matchTopic(text, rawText, lang)) return null;
+  if (/كتاب|كتب|a book|any book/.test(text) && !/(سعره|سعر هاد|how much is it|what.s the price)/.test(text)) return null;
+  const S = stringsFor(lang);
+  // الترتيبي: «الأول» = ال + أول — لازم نسمح ببادئة «ال» الاختيارية
+  const ordIdxMap = { اول: 0, تاني: 1, تالت: 2, ثاني: 1, ثالث: 2, first: 0, second: 1, third: 2 };
+  let ordinalIdx = null;
+  const ordRe = lang === 'en' ? /\b(first|second|third)\b/ : /(^| )(ال)?(اول|تاني|تالت|ثاني|ثالث)( |$)/;
+  const ordM = ordRe.exec(text);
+  if (ordM) ordinalIdx = ordIdxMap[ordM[lang === 'en' ? 1 : 3]];
+  const wantsPrice = lang === 'en'
+    ? /(how much|price|want it|want this|buy it|take it)/.test(text)
+    : /(سعر|سعره|بكم|بدي|اريد|ارغب|اشتري|اطلب|اخده|اخذ)/.test(text);
+  if (session.lastBook) {
+    const book = D.books[session.lastBook - 1];
+    if (book && (wantsPrice || ordinalIdx === 0)) return bookDetail(book, S);
+  }
+  if (Array.isArray(session.lastTopicBooks) && session.lastTopicBooks.length) {
+    if (ordinalIdx !== null && session.lastTopicBooks[ordinalIdx]) {
+      const book = D.books[session.lastTopicBooks[ordinalIdx] - 1];
+      if (book) { session.lastBook = book.n; return bookDetail(book, S); }
+    }
+    if (wantsPrice && session.lastTopicBooks.length === 1) {
+      const book = D.books[session.lastTopicBooks[0] - 1];
+      if (book) { session.lastBook = book.n; return bookDetail(book, S); }
+    }
+    if (wantsPrice && session.lastTopicBooks.length > 1 && ordinalIdx === null) {
+      const lines = session.lastTopicBooks.map((n) => {
+        const b = D.books[n - 1];
+        return `• ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`;
+      }).join('\n');
+      return lang === 'en'
+        ? `Which one? Type its number or name 👇\n${lines}`
+        : `أي واحد فيهم؟ اكتب رقمه أو اسمه 👇\n${lines}`;
+    }
+  }
+  return null;
+}
+
+// (v1.3.0) رد قائمة مواضيع: عنوان + سعر لكل كتاب، بدون زيادة.
+function topicReply(topic, S, lang) {
+  const lines = topic.books.map((n) => {
+    const b = D.books[n - 1];
+    return `• ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`;
+  }).join('\n');
+  const intro = (S.topicIntro || '').replaceAll('{topic}', topic.label);
+  return `${intro}\n${lines}\n\n${lang === 'en' ? 'Type a book\'s number or name for details.' : 'اكتب رقم الكتاب أو اسمه لتعرف تفاصيله.'}\n${lang === 'en' ? 'Store: ' : 'المتجر: '}${D.storeUrl}`;
+}
+
+// (v1.3.0) رد «عنوان مش موجود»: حقيقة صادقة + أقرب الكتب + رابط المتجر —
+// بدون ما نكرر اسم الكتاب الوهمي بالرد، وبدون «ما بعرف».
+function notFoundReply(S, lang) {
+  const lines = D.books.map((b) => `• ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`).join('\n');
+  return (S.notFound || '').replaceAll('{books}', lines);
+}
+
 // حارس ضد اختراع الأسعار: أي "رقم شيكل" أو "رقم%" مش من القائمة الصحيحة → الرد مرفوض
+// (v1.3.0) + ممنوع «ما بعرف» بكل صيغها + تأكيد موعد أو رسوم مخترعة.
+const BANNED_PHRASES = ['ما بعرف', 'لا اعرف', 'مش عارف', 'ما عندي فكره', 'لا ادري', 'ما ادري'];
 function aiGuard(reply) {
   if (!reply || typeof reply !== 'string') return null;
   let text = reply.replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
   if (!text) return null;
+  const normText = normalize(text);
+  for (const p of BANNED_PHRASES) {
+    if (normText.includes(p)) return null;
+  }
+  if (/(تم (تاكيد )?الحجز|حجزك (مؤكد|تم|جاهز)|موعدك (يوم|بتاريخ|الساعه|الساعة|غدا|بكرا)|رسوم الموعد|سعر الموعد|تكلفه الموعد|الموعد مجاني)/.test(normText)) return null;
   if (text.length > D.maxReplyChars) {
     text = text.slice(0, D.maxReplyChars);
     const cut = text.lastIndexOf(' ');
     if (cut > 100) text = text.slice(0, cut);
     text = text.trim() + '…';
   }
-  const priceRe = /(\d+(?:[.,]\d+)?)\s*(شيكل|شيقل|₪)/g;
+  const priceRe = /(\d+(?:[.,]\d+)?)\s*(شيكل|شيقل|₪|shekels?)/g;
   let m;
   while ((m = priceRe.exec(text))) {
     if (!D.validPrices.includes(parseFloat(m[1].replace(',', '.')))) return null;
@@ -228,9 +441,18 @@ function aiGuard(reply) {
   return text;
 }
 
-async function askAI(userText) {
+async function askAI(userText, session) {
+  const history = (session && Array.isArray(session.history) ? session.history : []).slice(-12);
+  const historyText = history.length
+    ? '\n\nسجل المحادثة مع هاد الزبون (الأحدث آخر شي):\n' + history.map((h) => (h.role === 'user' ? 'زبون: ' : 'بوت: ') + h.text).join('\n')
+    : '';
+  const contestLine = D.contestOpen
+    ? `مسابقة «اربح 100 دولار» مفتوحة حتى ${D.contestEnd}`
+    : `مسابقة «اربح 100 دولار» انتهت بتاريخ ${D.contestEnd} — لا تعلن عنها كأنها مفتوحة`;
   const prompt =
     D.systemPrompt.replace('{facts}', D.facts) +
+    `\n\nتاريخ اليوم: ${todayAr()} — ${contestLine}.` +
+    historyText +
     '\n\nرسالة الزبون: ' +
     userText +
     '\n\nردك:';
@@ -250,16 +472,75 @@ async function askAI(userText) {
   }
 }
 
-// يرجّع الرد العربي حسب رسالة الزبون، وحالة جلسته (async بسبب الذكاء الاصطناعي).
+// يرجّع الرد حسب رسالة الزبون، وحالة جلسته (async بسبب الذكاء الاصطناعي).
 // store = خزن الجلسات (الافتراضي جلسات واتساب؛ محادثة الاختبار بتستخدم خزن خاص).
+// (v1.3.0) الغلاف بيسجّل كل تبادل بسجل المحادثة (آخر 6 تبادلات) عشان
+// المتابعة والذكاء يفهموا السياق.
 async function buildReply(rawText, sender, store = sessions) {
   const session = getSession(sender, store);
+  const reply = await buildReplyInner(rawText, sender, store, session);
+  session.history = session.history || [];
+  session.history.push({ role: 'user', text: String(rawText || '').slice(0, 300) });
+  session.history.push({ role: 'bot', text: String(reply || '').slice(0, 300) });
+  if (session.history.length > 12) session.history = session.history.slice(-12);
+  return reply;
+}
+
+async function buildReplyInner(rawText, sender, store, session) {
   const text = normalize(rawText);
+  const lang = detectLang(rawText);
+  session.lang = lang;
+  const S = stringsFor(lang);
+  const isRealSender = String(sender || '').includes('@s.whatsapp.net');
+
+  // ── حجز موعد: آلة الحالات أولاً (الاسم واليوم إجابات حرة) ──
+  if (session.state === 'awaiting_booking_name' || session.state === 'awaiting_booking_day') {
+    if (/^(الغاء|بطلت|الغي|كنسل|cancel)/.test(text)) {
+      session.state = 'idle';
+      session.booking = null;
+      return S.bookingCancelled;
+    }
+    if (session.state === 'awaiting_booking_name') {
+      const name = String(rawText || '').trim().slice(0, 60);
+      if (name.length < 2) return S.bookingAskName;
+      session.booking = { name };
+      session.state = 'awaiting_booking_day';
+      return S.bookingAskDay.replaceAll('{name}', name);
+    }
+    const day = String(rawText || '').trim().slice(0, 60);
+    const name = (session.booking && session.booking.name) || '';
+    if (day.length < 2) return S.bookingAskDay.replaceAll('{name}', name);
+    session.state = 'idle';
+    session.booking = null;
+    // الحفظ بس لمرسل واتساب حقيقي؛ محادثة الاختبار بتجرب التدفق بدون حفظ
+    const saved = isRealSender ? await saveAppointment(maskJid(sender), name, day) : true;
+    if (!saved) {
+      return lang === 'en'
+        ? 'Sorry — something went wrong while recording your request. Please try again, or write your message here.'
+        : 'عذراً — صار خلل بتسجيل الطلب. جرّب تاني، أو اكتب رسالتك هون.';
+    }
+    return S.bookingSaved.replaceAll('{name}', name).replaceAll('{day}', day);
+  }
+
+  // معلومات الموعد (سعر/رسوم/أوقات) — بدون بدء الحجز وبدون أي تأكيد
+  if (/(موعد|حجز|عياد|لقاء|جلسه|استشار|معاد|appointment)/.test(text) && /(سعر|رسوم|تكلفه|متاح|متى|ايمتى|الساعه|كم|price|fee|cost|available|when|what time)/.test(text)) {
+    session.state = 'idle';
+    return S.bookingInfo;
+  }
+
+  // بدء حجز موعد مع الدكتور
+  if (/(موعد|حجز|عياد|اقابل|لقاء|جلسه|استشار|معاد|appointment|meet the doctor|book an appointment)/.test(text)) {
+    session.state = 'awaiting_booking_name';
+    session.booking = null;
+    return S.bookingAskName;
+  }
 
   if (/^[1-7]$/.test(text)) {
     const book = D.books[Number(text) - 1];
     session.state = 'idle';
-    return bookDetail(book);
+    session.lastBook = book.n;
+    session.lastTopicBooks = null;
+    return bookDetail(book, S);
   }
 
   const named = D.books.find(
@@ -267,51 +548,81 @@ async function buildReply(rawText, sender, store = sessions) {
   );
   if (named) {
     session.state = 'idle';
-    return bookDetail(named);
+    session.lastBook = named.n;
+    session.lastTopicBooks = null;
+    return bookDetail(named, S);
   }
 
-  if (/(وصل|اثبات|دفعت|حولت|حوّلت|تم الدفع|صوره|صورة)/.test(text)) {
-    session.state = 'awaiting_receipt';
-    return fill(D.replies.replies.receipt_ack);
-  }
-
-  if (/(كوبون|خصم|كود خصم|تخفيض|coupon)/.test(text)) {
+  // (v1.3.0) متابعة من السياق: «وكم سعره؟» / «بدي إياه» / «الأول»
+  const follow = resolveFollowUp(text, rawText, session);
+  if (follow) {
     session.state = 'idle';
-    return D.couponText;
+    return follow;
   }
 
-  if (/(كتب|قائمه|اسعار|الاسعار|كم سعر|بكم|سعر)/.test(text)) {
+  // (v1.3.0) مواضيع: «كتاب عن الإيمان» → كتب الإيمان (مش عنوان وهمي)
+  const topic = matchTopic(text, rawText, lang);
+  if (topic) {
+    session.lastTopicBooks = topic.books;
+    session.lastBook = null;
     session.state = 'awaiting_book';
-    return D.bookList + '\n\n' + fill(D.replies.replies.book_list_suffix);
+    return topicReply(topic, S, lang);
   }
 
-  if (/(اشتري|شراء|اطلب|طلب|ادفع|الدفع|كيف ادفع|طريقه الدفع|حساب|محفظه)/.test(text)) {
+  // (v1.3.0) عنوان مش موجود: حقيقة صادقة + أقرب الكتب + رابط المتجر
+  if (/((هل يوجد|عندكم|في|بدي|اريد|عندك|do you have|is there) (كتاب|كتب|a book|any book))|كتاب /.test(text)) {
     session.state = 'idle';
-    return D.buySteps;
+    return notFoundReply(S, lang);
   }
 
-  if (/(رابط|الموقع|المتجر|لينك|link|موقعكم)/.test(text)) {
-    return fill(D.replies.replies.store_link);
+  // التوصيل (قبل الوصل — «بيوصل» فيها «وصل»)
+  if (/(توصيل|توصل|شحن|بيوصل|ديليفري|delivery|shipping)/.test(text)) {
+    session.state = 'idle';
+    return S.deliveryText;
   }
 
-  if (/(مسابقه|مسابقة|اربح|100 دولار|جائزه|هديه)/.test(text)) {
-    return D.contestText;
+  if (/(وصل|اثبات|دفعت|حولت|حوّلت|تم الدفع|صوره|صورة|receipt|payment proof|i paid|paid)/.test(text)) {
+    session.state = 'awaiting_receipt';
+    return S.receiptAck;
   }
 
-  if (/(ساعات|دوام|متى|اوقات|بترد|بتفتح|بتسكر)/.test(text)) {
-    return D.hoursText;
+  if (/(كوبون|خصم|كود خصم|تخفيض|coupon|discount)/.test(text)) {
+    session.state = 'idle';
+    return S.couponText;
+  }
+
+  if (/(كتب|قائمه|اسعار|الاسعار|كم سعر|بكم|سعر|books|book list|prices)/.test(text)) {
+    session.state = 'awaiting_book';
+    return S.bookList + '\n\n' + (S.bookListSuffix || '');
+  }
+
+  if (/(اشتري|شراء|اطلب|طلب|ادفع|الدفع|كيف ادفع|طريقه الدفع|حساب|محفظه|how to buy|how do i buy|\bbuy\b|\border\b)/.test(text)) {
+    session.state = 'idle';
+    return S.buySteps;
+  }
+
+  if (/(رابط|الموقع|المتجر|لينك|link|store link|website)/.test(text)) {
+    return S.storeLinkText;
+  }
+
+  if (/(مسابقه|مسابقة|اربح|100 دولار|جائزه|هديه|contest|win 100|100 dollars)/.test(text)) {
+    return S.contestText;
+  }
+
+  if (/(ساعات|دوام|متى|اوقات|بترد|بتفتح|بتسكر|hours|open)/.test(text)) {
+    return S.hoursText;
   }
 
   if (/(سلام|مرحبا|هلا|اهلا|صباح|مساء|هاي|hello|hi\b)/.test(text) || text === '') {
     session.state = 'idle';
     if (!session.greeted) {
       session.greeted = true;
-      return D.greetingText;
+      return S.greeting;
     }
-    return (await askAI(rawText)) || D.fallbackText;
+    return (await askAI(rawText, session)) || S.fallbackText;
   }
 
-  return (await askAI(rawText)) || D.fallbackText;
+  return (await askAI(rawText, session)) || S.fallbackText;
 }
 
 // رد مهذب على الرسائل غير النصية (صور، صوتيات، ملصقات...)
@@ -490,6 +801,74 @@ async function countMessagesToday() {
   try {
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/bot_messages?select=id&created_at=gte.${dayStart.toISOString()}&limit=1`,
+      { headers: sbHeaders({ Prefer: 'count=exact' }) }
+    );
+    if (!res.ok) return null;
+    const range = res.headers && res.headers.get ? res.headers.get('content-range') : null;
+    if (!range) return null;
+    const total = Number(String(range).split('/')[1]);
+    return Number.isFinite(total) ? total : null;
+  } catch {
+    return null;
+  }
+}
+
+// (v1.3.0) طلبات المواعيد — جدول bot_appointments (آخر 4 أرقام بس،
+// الرقم الكامل ما بينحفظ أبداً). الحالة: 'new' أو 'contacted'.
+async function saveAppointment(senderMask, name, day) {
+  if (!sbConfigured()) return false;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_appointments`, {
+      method: 'POST',
+      headers: sbHeaders({ Prefer: 'return=minimal' }),
+      body: JSON.stringify([{
+        sender_mask: String(senderMask || '????').slice(-4),
+        name: String(name || '').slice(0, 60),
+        day: String(day || '').slice(0, 60),
+        status: 'new',
+      }]),
+    });
+    if (!res.ok) {
+      console.error('[panel] appointment save failed:', res.status);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[panel] appointment save failed:', err && err.message);
+    return false;
+  }
+}
+
+async function fetchAppointments(limit = 100) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_appointments?select=id,sender_mask,name,day,status,created_at&order=created_at.desc&limit=${limit}`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة طلبات المواعيد من قاعدة البيانات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function markAppointmentContacted(id) {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_appointments?id=eq.${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: sbHeaders({ Prefer: 'return=representation' }),
+      body: JSON.stringify({ status: 'contacted' }),
+    });
+    if (!res.ok) return false;
+    const rows = await res.json().catch(() => []);
+    return Array.isArray(rows) && rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+// عدد طلبات المواعيد الجديدة — للوحة التحكم.
+async function countAppointmentsNew() {
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/bot_appointments?select=id&status=eq.new&limit=1`,
       { headers: sbHeaders({ Prefer: 'count=exact' }) }
     );
     if (!res.ok) return null;
@@ -1035,10 +1414,40 @@ app.post('/stop', async (req, res) => {
   });
 });
 
+// (v1.3.0) طلبات المواعيد — للوحة التحكم.
+app.get('/appointments', async (_req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  try {
+    const rows = await fetchAppointments();
+    return res.json({ ok: true, appointments: rows });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
+// POST /appointments/:id/contacted — علّم الطلب إنه تم التواصل مع صاحبه.
+app.post('/appointments/:id/contacted', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  const id = String(req.params.id || '');
+  if (!/^\d+$/.test(id)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_id', error: 'رقم الطلب غير صحيح.' });
+  }
+  const ok = await markAppointmentContacted(id);
+  if (!ok) {
+    return res.status(404).json({ ok: false, reason: 'not_found', error: 'طلب الموعد مش موجود.' });
+  }
+  return res.json({ ok: true, contacted: true });
+});
+
 // GET /bot-state — حالة البوت للوحة التحكم.
 app.get('/bot-state', async (_req, res) => {
   const s = getConnectionState();
   const messagesToday = sbConfigured() ? await countMessagesToday() : null;
+  const appointmentsNew = sbConfigured() ? await countAppointmentsNew() : null;
   return res.json({
     ok: true,
     connected: s.connected,
@@ -1046,6 +1455,7 @@ app.get('/bot-state', async (_req, res) => {
     paused,
     uptimeSec: s.uptimeSec,
     messagesToday,
+    appointmentsNew,
     mode: s.mode,
   });
 });
@@ -1104,4 +1514,16 @@ module.exports = {
   fetchBotMessages,
   countMessagesToday,
   testSessions,
+  // العقل v1.3.0 — مواضيع، ذاكرة، مواعيد، لغة
+  normalize,
+  detectLang,
+  matchTopic,
+  resolveFollowUp,
+  stringsFor,
+  todayAr,
+  todayIso,
+  saveAppointment,
+  fetchAppointments,
+  markAppointmentContacted,
+  countAppointmentsNew,
 };

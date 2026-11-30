@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  app, buildReply, buildNonTextReply, askAI, REPLIES,
+  app, buildReply, buildNonTextReply, askAI, aiGuard, normalize, applyReplies, REPLIES, todayAr,
   normalizePhone, normalizePhoneToJid, sha256Hex,
   setWhatsAppSender, getConnectionState, sendWhatsAppCode, handleIncoming,
   CODE_TEXT, requestPairingCode, setPairingCodeRequester, generatePairingCode,
@@ -56,11 +56,55 @@ const fakeMessages = []; // {id, sender_mask, direction, type, text, created_at}
 const fakeSettings = {}; // {paused, replies}
 let fakeMsgId = 0;
 let fakeMsgClock = Date.now();
+// (v1.3.0) طلبات المواعيد الوهمية
+const fakeAppointments = []; // {id, sender_mask, name, day, status, created_at}
+let fakeApptId = 0;
+let fakeApptClock = Date.now();
 function fakeRest(url, opts) {
   const u = new URL(url);
   const method = (opts && opts.method) || 'GET';
   const table = u.pathname.split('/').pop();
   const noHeaders = { get: () => null };
+  if (table === 'bot_appointments') {
+    if (method === 'POST') {
+      const rows = JSON.parse(opts.body);
+      for (const r of rows) {
+        fakeApptClock += 1000;
+        fakeAppointments.push({
+          id: ++fakeApptId,
+          sender_mask: r.sender_mask,
+          name: r.name,
+          day: r.day,
+          status: r.status || 'new',
+          created_at: new Date(fakeApptClock).toISOString(),
+        });
+      }
+      return Promise.resolve({ ok: true, status: 201, json: async () => [], headers: noHeaders });
+    }
+    if (method === 'PATCH') {
+      const idEq = u.searchParams.get('id');
+      const id = idEq && idEq.startsWith('eq.') ? Number(idEq.slice(3)) : null;
+      const patch = JSON.parse(opts.body);
+      const row = fakeAppointments.find((a) => a.id === id);
+      if (!row) return Promise.resolve({ ok: true, status: 200, json: async () => [], headers: noHeaders });
+      Object.assign(row, patch);
+      return Promise.resolve({ ok: true, status: 200, json: async () => [row], headers: noHeaders });
+    }
+    // GET — مع دعم status=eq.new + count=exact + limit
+    let rows = [...fakeAppointments];
+    const statusEq = u.searchParams.get('status');
+    if (statusEq && statusEq.startsWith('eq.')) rows = rows.filter((r) => r.status === statusEq.slice(3));
+    const total = rows.length;
+    rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const limit = Number(u.searchParams.get('limit') || 100);
+    rows = rows.slice(0, limit);
+    const wantCount = ((opts && opts.headers && opts.headers.Prefer) || '').includes('count=exact');
+    const range = wantCount ? (total > 0 ? `0-${Math.min(rows.length, total) - 1}/${total}` : '*/0') : null;
+    return Promise.resolve({
+      ok: true, status: 200, json: async () => rows,
+      headers: { get: (n) => (String(n).toLowerCase() === 'content-range' ? range : null) },
+    });
+  }
   if (table === 'bot_messages') {
     if (method === 'POST') {
       const rows = JSON.parse(opts.body);
@@ -271,7 +315,14 @@ async function check(name, fn) {
   });
 
   await check('الذكاء الاصطناعي حي (مكالمة حقيقية — Pollinations)', async () => {
-    const probe = await realFetch('https://text.pollinations.ai/' + encodeURIComponent('قل مرحبا بالعربي فقط.'));
+    let probe;
+    try {
+      probe = await realFetch('https://text.pollinations.ai/' + encodeURIComponent('قل مرحبا بالعربي فقط.'));
+    } catch (e) {
+      // الشبكة من هاد الجهاز ما وصلت لـ Pollinations هالمرة — مش خطأ بالكود
+      console.log(`     (متخطاة — ما قدرت أوصل لـ Pollinations: ${e.message})`);
+      return;
+    }
     if (!probe.ok) {
       const body = await probe.text();
       console.log(`     (متخطاة — Pollinations رجع ${probe.status}: ${body.slice(0, 80)} — حد يومي على IP الجهاز، بيرجع 00:00 UTC)`);
@@ -722,6 +773,208 @@ async function check(name, fn) {
     } finally {
       if (fs.existsSync(authDir)) fs.rmSync(authDir, { recursive: true, force: true });
       srv.close();
+    }
+  });
+
+  // ── العقل v1.3.0 — مواضيع، ذاكرة، مواعيد، لغة، ما بعرف ─────────────────
+
+  await check('v1.3.0: «هل يوجد كتاب ايمان» (نفس رسالة الزبون الحقيقي) → كتب الإيمان الثلاثة', async () => {
+    const r = await buildReply('كنت اعرف هل يوجد كتاب ايمان', 'v13-faith');
+    assert.ok(r.includes('فإنك بأعيننا') && r.includes('7 شيكل'), `الرد: ${r}`);
+    assert.ok(r.includes('الكون كله يسبح لله') && r.includes('8 شيكل'), `الرد: ${r}`);
+    assert.ok(r.includes('ماذا لو آخر صلاتك تصلي به') && r.includes('12 شيكل'), `الرد: ${r}`);
+    assert.ok(!r.includes('مش موجود'), 'البوت لسا بيقول مش موجود!');
+    assert.ok(r.includes('https://00dust81-hub.github.io/'), 'لا يوجد رابط المتجر');
+  });
+
+  await check('v1.3.0: مواضيع — صلاة وقصص وغزة وتطوير ذات', async () => {
+    const prayer = await buildReply('بدي كتاب عن الصلاة', 'v13-prayer');
+    assert.ok(prayer.includes('ماذا لو آخر صلاتك تصلي به') && prayer.includes('12 شيكل'), `الرد: ${prayer}`);
+    const stories = await buildReply('عندكم قصص؟', 'v13-stories');
+    assert.ok(stories.includes('قصص سيدنا يوسف') && stories.includes('10 شيكل'), `الرد: ${stories}`);
+    const gaza = await buildReply('بدي كتاب عن غزة', 'v13-gaza');
+    assert.ok(gaza.includes('ملامح غزة') && gaza.includes('10 شيكل'), `الرد: ${gaza}`);
+    const decisions = await buildReply('بدي كتاب عن تطوير الذات', 'v13-dec');
+    assert.ok(decisions.includes('مقبرة القرارات الصغيرة') && decisions.includes('3 شيكل'), `الرد: ${decisions}`);
+    assert.ok(decisions.includes('وجدت نفسي') && decisions.includes('8 شيكل'), `الرد: ${decisions}`);
+  });
+
+  await check('v1.3.0: عنوان مش موجود → حقيقة صادقة + أقرب الكتب + رابط، بدون تكرار الاسم الوهمي', async () => {
+    const r = await buildReply('كم سعر كتاب السحر الأسود', 'v13-fake2');
+    assert.ok(r.includes('ما لقيت كتاب'), `الرد: ${r}`);
+    assert.ok(r.includes('فإنك بأعيننا') && r.includes('مقبرة القرارات الصغيرة'), `الرد: ${r}`);
+    assert.ok(r.includes('https://00dust81-hub.github.io/'), `الرد: ${r}`);
+    assert.ok(!r.includes('السحر الأسود'), 'البوت كرر الاسم الوهمي');
+    assertNoInventedPrice(r, 'عنوان مش موجود');
+  });
+
+  await check('v1.3.0: ذاكرة — «وكم سعر الأول؟» و «بدي إياه» بعد قائمة مواضيع', async () => {
+    await buildReply('هل يوجد كتاب ايمان', 'v13-mem');
+    const first = await buildReply('وكم سعر الأول؟', 'v13-mem');
+    assert.ok(first.includes('فإنك بأعيننا') && first.includes('7 شيكل'), `الرد: ${first}`);
+    const want = await buildReply('بدي إياه', 'v13-mem');
+    assert.ok(want.includes('فإنك بأعيننا') && want.includes('7 شيكل'), `الرد: ${want}`);
+    // بعد كتاب واحد: «وكم سعره؟» بيرجع سعره
+    await buildReply('كم سعر كتاب وجدت نفسي', 'v13-mem2');
+    const price = await buildReply('وكم سعره؟', 'v13-mem2');
+    assert.ok(price.includes('وجدت نفسي') && price.includes('8 شيكل'), `الرد: ${price}`);
+  });
+
+  await check('v1.3.0: موعد — التدفق كامل (طلب → اسم → يوم → حفظ صادق) + /appointments + تم التواصل', async () => {
+    fakeAppointments.length = 0;
+    const jid = '970599123456@s.whatsapp.net';
+    const ask = await buildReply('بدي احجز موعد مع الدكتور', jid);
+    assert.ok(ask.includes('اسمك'), `الرد: ${ask}`);
+    const askDay = await buildReply('أحمد', jid);
+    assert.ok(askDay.includes('أي يوم'), `الرد: ${askDay}`);
+    assert.ok(askDay.includes('أحمد'), `الرد: ${askDay}`);
+    const saved = await buildReply('السبت', jid);
+    assert.ok(saved.includes('سجّلت طلبك'), `الرد: ${saved}`);
+    assert.ok(saved.includes('السبت'), `الرد: ${saved}`);
+    assert.ok(!saved.includes('تم الحجز') && !saved.includes('مؤكد'), `البوت أكّد الحجز كذباً: ${saved}`);
+    assert.strictEqual(fakeAppointments.length, 1, 'لازم صف موعد واحد');
+    assert.strictEqual(fakeAppointments[0].sender_mask, '3456', 'القناع لازم آخر 4 أرقام بس');
+    assert.strictEqual(fakeAppointments[0].name, 'أحمد');
+    assert.strictEqual(fakeAppointments[0].day, 'السبت');
+    assert.strictEqual(fakeAppointments[0].status, 'new');
+
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const listRes = await realFetch(`${base}/appointments`);
+      assert.strictEqual(listRes.status, 200);
+      const listBody = await listRes.json();
+      assert.strictEqual(listBody.appointments.length, 1);
+      assert.strictEqual(listBody.appointments[0].name, 'أحمد');
+      assert.ok(!JSON.stringify(listBody).includes('970599123456'), 'الرقم الكامل ظهر في الرد!');
+
+      const badId = await realFetch(`${base}/appointments/abc/contacted`, { method: 'POST' });
+      assert.strictEqual(badId.status, 400);
+      const missing = await realFetch(`${base}/appointments/999/contacted`, { method: 'POST' });
+      assert.strictEqual(missing.status, 404);
+
+      const id = listBody.appointments[0].id;
+      const okRes = await realFetch(`${base}/appointments/${id}/contacted`, { method: 'POST' });
+      assert.strictEqual(okRes.status, 200);
+      assert.strictEqual((await okRes.json()).contacted, true);
+      assert.strictEqual(fakeAppointments[0].status, 'contacted');
+
+      const st = await realFetch(`${base}/bot-state`);
+      const sb = await st.json();
+      assert.strictEqual(sb.appointmentsNew, 0, 'بعد التواصل ما لازم يضل طلبات جديدة');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.3.0: «كم سعر الموعد؟» → بدون تأكيد ولا رسوم، وبيوجّه لطلب الحجز', async () => {
+    const r = await buildReply('كم سعر الموعد؟', 'v13-appt-info');
+    assert.ok(!r.includes('تم الحجز') && !r.includes('مؤكد'), `الرد: ${r}`);
+    assert.ok(r.includes('احجز موعد') || r.includes('بيأكّدها أحمد'), `الرد: ${r}`);
+    assertNoInventedPrice(r, 'سعر الموعد');
+  });
+
+  await check('v1.3.0: الحارس بيرفض رد ذكاء فيه «تم الحجز» أو «ما بعرف» أو رسوم موعد', async () => {
+    const saved = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => ({ ok: true, text: async () => 'تم الحجز! موعدك يوم السبت الساعة 10.' });
+      assert.strictEqual(await askAI('بدي موعد'), null, 'الحارس ما رفض تأكيد موعد مخترع');
+      globalThis.fetch = async () => ({ ok: true, text: async () => 'ما بعرف، اسأل صاحب المتجر.' });
+      assert.strictEqual(await askAI('شو عندكم؟'), null, 'الحارس ما رفض «ما بعرف»');
+      globalThis.fetch = async () => ({ ok: true, text: async () => 'رسوم الموعد 50 شيكل.' });
+      assert.strictEqual(await askAI('كم سعر الموعد؟'), null, 'الحارس ما رفض رسوم موعد مخترعة');
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  await check('v1.3.0: «هاد؟» → سؤال توضيحي + خيارات، بدون «ما بعرف»', async () => {
+    const saved = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (typeof url === 'string' && url.includes('text.pollinations.ai')) return { ok: false, status: 402, text: async () => '' };
+      return fakeSupabase(url, opts);
+    };
+    try {
+      const r = await buildReply('هاد؟', 'v13-dunno');
+      assert.ok(r.includes('؟'), `الرد: ${r}`);
+      assert.ok(r.includes('الكتب') && r.includes('كيف أشتري'), `الرد: ${r}`);
+      assert.ok(r.includes('https://00dust81-hub.github.io/'), `الرد: ${r}`);
+      const bad = ['ما بعرف', 'لا اعرف', 'مش عارف', 'ما عندي فكره', 'لا ادري'];
+      for (const p of bad) assert.ok(!normalize(r).includes(p), `الرد فيه «${p}»: ${r}`);
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  await check('v1.3.0: اللغة — إنجليزي بيرد إنجليزي، وشامي بيرد شامي', async () => {
+    const enList = await buildReply('Do you have books?', 'v13-en1');
+    assert.ok(enList.includes('Store books') && enList.includes('shekels'), `الرد: ${enList}`);
+    assert.ok(!enList.includes('كتب المتجر'), 'الرد الإنجليزي فيه عربي!');
+    const enFaith = await buildReply('Do you have books about faith?', 'v13-en2');
+    assert.ok(enFaith.includes('Books about faith'), `الرد: ${enFaith}`);
+    assert.ok(enFaith.includes('فإنك بأعيننا'), 'لازم عنوان الكتاب يضل بالعربي');
+    const arFaith = await buildReply('بدي كتاب عن الإيمان', 'v13-ar1');
+    assert.ok(arFaith.includes('كتب عن إيمان'), `الرد: ${arFaith}`);
+    assert.ok(!arFaith.includes('shekels'), 'الرد العربي فيه إنجليزي!');
+  });
+
+  await check('v1.3.0: الرد الطويل من الذكاء بيتقصّر (450 حرف كحد أقصى)', async () => {
+    const saved = globalThis.fetch;
+    const longText = 'كلام طويل. '.repeat(80); // ~800 حرف
+    globalThis.fetch = async () => ({ ok: true, text: async () => longText });
+    try {
+      const r = await askAI('حكيلي عن الكتب');
+      assert.ok(r && r.length <= REPLIES.ai.max_reply_chars + 5, `طول الرد: ${r && r.length}`);
+      assert.ok(r.endsWith('…'), 'الرد المقصوص لازم ينتهي بـ …');
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  await check('v1.3.0: التوصيل → رقمي PDF وما في توصيل فيزيائي', async () => {
+    const r = await buildReply('في توصيل؟', 'v13-delivery');
+    assert.ok(r.includes('رقمية') && r.includes('PDF'), `الرد: ${r}`);
+    assert.ok(r.includes('ما في توصيل فيزيائي'), `الرد: ${r}`);
+  });
+
+  await check('v1.3.0: التأريض — الـ prompt فيه الكتالوج الكامل + تاريخ اليوم + قواعد المواعيد', async () => {
+    const saved = globalThis.fetch;
+    let captured = '';
+    globalThis.fetch = async (url, opts) => {
+      if (typeof url === 'string' && url.includes('text.pollinations.ai')) {
+        captured = decodeURIComponent(url.split('text.pollinations.ai/')[1] || '');
+        return { ok: true, text: async () => 'أهلاً فيك! عندنا 7 كتب، شو بتحب تشوف؟' };
+      }
+      return fakeSupabase(url, opts);
+    };
+    try {
+      const r = await askAI('شو عندكم؟', { history: [] });
+      assert.ok(r, 'لا يوجد رد');
+      for (const b of REPLIES.books) {
+        assert.ok(captured.includes(b.title), `الكتالوج ناقص: ${b.title}`);
+        assert.ok(captured.includes(`${b.price} شيكل`), `السعر ناقص: ${b.title}`);
+      }
+      assert.ok(captured.includes('تاريخ اليوم'), 'الـ prompt ما فيه تاريخ اليوم');
+      assert.ok(captured.includes(todayAr()), `الـ prompt ما فيه تاريخ اليوم الصحيح: ${todayAr()}`);
+      assert.ok(captured.includes('المسابقة'), 'الـ prompt ما فيه المسابقة');
+      assert.ok(captured.includes('لا تؤكد أي موعد'), 'الـ prompt ما فيه قاعدة المواعيد');
+      assert.ok(captured.includes('ما بعرف'), 'الـ prompt لازم يذكر منع «ما بعرف» صراحة');
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  await check('v1.3.0: المسابقة — بعد انتهائها النص بيتبدّل لـ «انتهت»', async () => {
+    const past = JSON.parse(JSON.stringify(REPLIES));
+    past.contest_end_iso = '2026-11-01';
+    applyReplies(past);
+    try {
+      const r = await buildReply('المسابقة', 'v13-contest');
+      assert.ok(r.includes('انتهت'), `الرد: ${r}`);
+      assert.ok(!r.includes('بتنتهي بتاريخ'), `الرد لسا بيعلن عنها كمفتوحة: ${r}`);
+    } finally {
+      applyReplies(JSON.parse(JSON.stringify(REPLIES)));
     }
   });
 

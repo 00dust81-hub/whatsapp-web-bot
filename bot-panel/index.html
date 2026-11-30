@@ -94,6 +94,16 @@
     <div id="receiptBox"><p class="muted">عم بجيب الإيصالات…</p></div>
   </section>
 
+  <!-- طلبات المواعيد -->
+  <section>
+    <h2>📅 طلبات المواعيد</h2>
+    <p class="muted">طلبات حجز موعد مع د. صلاح زعرب — الطلب بيتسجّل بس، والتأكيد من عندك بعد التواصل مع الزبون. البوت ما بيأكّد أي موعد أبداً.</p>
+    <div id="apptBox"><p class="muted">عم بجيب طلبات المواعيد…</p></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn-ghost" onclick="loadAppointments()">🔄 تحديث المواعيد</button>
+    </div>
+  </section>
+
   <!-- التحكم -->
   <section>
     <h2>⏸️ التحكم بالبوت</h2>
@@ -167,6 +177,7 @@ async function loadStatus() {
       '</div>' +
       '<p class="stat">⏱️ شغال من: <b>' + esc(fmtUptime(s.uptimeSec)) + '</b></p>' +
       '<p class="stat">💬 رسايل اليوم: <b>' + (s.messagesToday == null ? '—' : esc(s.messagesToday)) + '</b></p>' +
+      '<p class="stat">📅 طلبات مواعيد جديدة: <b>' + (s.appointmentsNew == null ? '—' : esc(s.appointmentsNew)) + '</b></p>' +
       '<p class="small">الحالة: ' + esc(s.state || '') + '</p>';
     document.getElementById('pauseBtn').disabled = !!s.paused;
     document.getElementById('resumeBtn').disabled = !s.paused;
@@ -258,6 +269,43 @@ async function loadConversations() {
     document.getElementById('convBox').innerHTML = '<p class="muted">ما قدرت أجيب المحادثات — الخدمة مش واصلة.</p>';
     document.getElementById('receiptBox').innerHTML = '<p class="muted">ما قدرت أجيب الإيصالات.</p>';
     showErr('المحادثات مش واصلة: ' + e.message);
+  }
+}
+
+// ── طلبات المواعيد ──
+async function loadAppointments() {
+  try {
+    hideErr();
+    const data = await api('/appointments');
+    const list = data.appointments || [];
+    const box = document.getElementById('apptBox');
+    if (!list.length) {
+      box.innerHTML = '<p class="muted">ما في طلبات مواعيد بعد — أول ما زبون يطلب موعد بيظهر هون.</p>';
+      return;
+    }
+    box.innerHTML = list.map(a => {
+      const isNew = a.status === 'new';
+      return '<div class="receipt">' +
+        '<b>' + esc(a.name || 'بدون اسم') + '</b> — •••• ' + esc(a.sender_mask || '????') + '<br>' +
+        '<span>📅 اليوم المفضل: ' + esc(a.day || '—') + '</span><br>' +
+        '<span class="small">' + esc(fmtTime(a.created_at)) + ' — ' + (isNew ? '🆕 جديد — لسا ما تم التواصل' : '✅ تم التواصل') + '</span>' +
+        (isNew ? '<div class="row" style="margin-top:8px"><button class="btn-green" onclick="markContacted(' + a.id + ', this)">✅ تم التواصل</button></div>' : '') +
+        '</div>';
+    }).join('');
+  } catch (e) {
+    document.getElementById('apptBox').innerHTML = '<p class="muted">ما قدرت أجيب طلبات المواعيد — الخدمة مش واصلة.</p>';
+    showErr('طلبات المواعيد مش واصلة: ' + e.message);
+  }
+}
+async function markContacted(id, btn) {
+  try {
+    hideErr();
+    btn.disabled = true;
+    await api('/appointments/' + id + '/contacted', { method: 'POST' });
+    loadAppointments();
+  } catch (e) {
+    btn.disabled = false;
+    showErr('ما قدرت أعلّم الطلب: ' + e.message);
   }
 }
 
@@ -364,6 +412,7 @@ async function saveTrain() {
 // ── البداية ──
 loadStatus();
 loadConversations();
+loadAppointments();
 loadTrain();
 newTestChat();
 setInterval(loadStatus, 30000);
