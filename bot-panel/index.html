@@ -114,6 +114,16 @@
     </div>
   </section>
 
+  <!-- طلبات الكتب -->
+  <section>
+    <h2>📚 طلبات الكتب</h2>
+    <p class="muted">طلبات كتب مش موجودة بالمتجر — الزبون طلب كتاب والبوت وعد يعملو ياه. «✅ تأكيد الطلب» بيبعت للزبون «تم تأكيد طلب كتابك ✅». العربون (نصف المبلغ) بيتأكّد من عندك إنت بس — البوت ما بيأكّد أي دفع من صورة.</p>
+    <div id="bookreqBox"><p class="muted">عم بجيب طلبات الكتب…</p></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn-ghost" onclick="loadBookRequests()">🔄 تحديث طلبات الكتب</button>
+    </div>
+  </section>
+
   <!-- إدارة المتجر -->
   <section>
     <h2>🏪 إدارة المتجر</h2>
@@ -208,6 +218,7 @@ async function loadStatus() {
       '<p class="stat">💬 رسايل اليوم: <b>' + (s.messagesToday == null ? '—' : esc(s.messagesToday)) + '</b></p>' +
       '<p class="stat">📅 طلبات مواعيد جديدة: <b>' + (s.appointmentsNew == null ? '—' : esc(s.appointmentsNew)) + '</b></p>' +
       '<p class="stat">🛒 طلبات بانتظار تأكيد الدفع: <b>' + (s.purchasesAwaiting == null ? '—' : esc(s.purchasesAwaiting)) + '</b></p>' +
+      '<p class="stat">📚 طلبات كتب جديدة: <b>' + (s.bookRequestsNew == null ? '—' : esc(s.bookRequestsNew)) + '</b></p>' +
       '<p class="stat">🔧 تذاكر صيانة جديدة: <b>' + (s.maintenanceNew == null ? '—' : esc(s.maintenanceNew)) + '</b></p>' +
       '<p class="small">الحالة: ' + esc(s.state || '') + '</p>';
     document.getElementById('pauseBtn').disabled = !!s.paused;
@@ -409,6 +420,63 @@ async function confirmPurchase(id, btn) {
   }
 }
 
+// ── طلبات الكتب (v1.5.0) ──
+const BOOKREQ_STATUS_LABEL = { pending: '⏳ بانتظار العربون', deposit: '📷 العربون وصل — بانتظار تأكيدك', waiting: '⏳ بانتظار أحمد', confirmed: '✅ تم التأكيد' };
+async function loadBookRequests() {
+  try {
+    hideErr();
+    const data = await api('/book-requests');
+    const list = data.requests || [];
+    const box = document.getElementById('bookreqBox');
+    if (!list.length) {
+      box.innerHTML = '<p class="muted">ما في طلبات كتب بعد — أول ما زبون يطلب كتاب مش موجود بيظهر هون.</p>';
+      return;
+    }
+    box.innerHTML = list.map(r => {
+      const canConfirm = r.status === 'pending' || r.status === 'deposit' || r.status === 'waiting';
+      const canWait = r.status === 'pending' || r.status === 'deposit';
+      return '<div class="receipt">' +
+        '<b>📖 ' + esc(r.book_title || 'كتاب') + '</b> — •••• ' + esc(r.sender_mask || '????') + '<br>' +
+        '<span>👤 الاسم: ' + esc(r.name || '—') + '</span><br>' +
+        '<span>🔑 شفرة الموقع: <b dir="ltr">' + esc(r.site_code || '—') + '</b></span><br>' +
+        '<span>الحالة: ' + esc(BOOKREQ_STATUS_LABEL[r.status] || r.status || '—') + '</span><br>' +
+        '<span class="small">' + esc(fmtTime(r.created_at)) + '</span>' +
+        '<div class="row" style="margin-top:8px">' +
+        (canConfirm ? '<button class="btn-green" onclick="confirmBookRequest(' + r.id + ', this)">✅ تأكيد الطلب</button>' : '') +
+        (canWait ? '<button class="btn-ghost" onclick="waitBookRequest(' + r.id + ', this)">⏳ بانتظار</button>' : '') +
+        '</div>' +
+        '</div>';
+    }).join('');
+  } catch (e) {
+    document.getElementById('bookreqBox').innerHTML = '<p class="muted">ما قدرت أجيب طلبات الكتب — الخدمة مش واصلة.</p>';
+    showErr('طلبات الكتب مش واصلة: ' + e.message);
+  }
+}
+async function confirmBookRequest(id, btn) {
+  try {
+    hideErr();
+    btn.disabled = true;
+    btn.textContent = '⏳ جاري التأكيد…';
+    await api('/book-requests/' + id + '/confirm', { method: 'POST' });
+    loadBookRequests();
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = '✅ تأكيد الطلب';
+    showErr('ما قدرت أأكّد الطلب: ' + e.message);
+  }
+}
+async function waitBookRequest(id, btn) {
+  try {
+    hideErr();
+    btn.disabled = true;
+    await api('/book-requests/' + id + '/waiting', { method: 'POST' });
+    loadBookRequests();
+  } catch (e) {
+    btn.disabled = false;
+    showErr('ما قدرت أعلّم الطلب بانتظار: ' + e.message);
+  }
+}
+
 // ── الصيانة (v1.4.0) ──
 async function loadMaintenance() {
   try {
@@ -553,6 +621,7 @@ loadStatus();
 loadConversations();
 loadAppointments();
 loadPurchases();
+loadBookRequests();
 loadMaintenance();
 loadTrain();
 newTestChat();
