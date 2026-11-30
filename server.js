@@ -121,6 +121,7 @@ function derive(r) {
     bookingCancelled: enFill(en.booking_cancelled),
     topicIntro: enFill(en.topic_intro),
     notFound: enFill(en.not_found),
+    handover: enFill(en.handover),
   };
   return {
     replies: r, books, storeUrl, payNumber, contestEnd, contestEndIso, contestOpen, couponCode, couponPercent,
@@ -158,7 +159,7 @@ function syncFacts(r) {
     return `${b.n}. ${b.title} — ${b.price} شيكل${cat}${desc}`;
   }).join('\n');
   r.ai = r.ai || {};
-  r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، ثم إرسال صورة وصل الدفع على الواتساب، ويتم التحقق وإرسال الكتاب.\nالتوصيل: الكتب رقمية (PDF) — ما في توصيل فيزيائي؛ الكتاب بينبعت على الواتساب بعد الدفع.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nالرد على مدار الساعة (24/7).`;
+  r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، ثم إرسال صورة وصل الدفع على الواتساب، ويتم التحقق وإرسال الكتاب.\nالتسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nالرد على مدار الساعة (24/7).`;
   if (r.replies && typeof r.replies.coupon === 'string') {
     // حدّث كود الكوبون ونسبة الخصم بالنص إذا كانوا بالصيغة المعروفة
     r.replies.coupon = r.replies.coupon
@@ -280,6 +281,7 @@ function stringsFor(lang) {
     bookingCancelled: fill(D.replies.replies.booking_cancelled || ''),
     topicIntro: fill(D.replies.replies.topic_intro || ''),
     notFound: fill(D.replies.replies.not_found || ''),
+    handover: fill(D.replies.replies.handover || ''),
   };
 }
 
@@ -304,6 +306,7 @@ function getSession(sender, store = sessions) {
 function normalize(text) {
   return (text || '')
     .toLowerCase()
+    .replace(/[\u064B-\u0652\u0670]/g, '') // تشكيل وتنوين — «كتاباً» = «كتابا»
     .replace(/[أإآ]/g, 'ا')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')
@@ -395,25 +398,79 @@ function resolveFollowUp(text, rawText, session) {
 }
 
 // (v1.3.0) رد قائمة مواضيع: عنوان + سعر لكل كتاب، بدون زيادة.
+// (v1.3.1) الكتب مرقّمة موضعياً (1. 2. 3.) — الزبون بيختار رقم من القائمة،
+// والرقم بيتفسّر موضعياً من lastTopicBooks بفرع الأرقام.
 function topicReply(topic, S, lang) {
-  const lines = topic.books.map((n) => {
+  const lines = topic.books.map((n, i) => {
     const b = D.books[n - 1];
-    return `• ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`;
+    return `${i + 1}. ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`;
   }).join('\n');
   const intro = (S.topicIntro || '').replaceAll('{topic}', topic.label);
-  return `${intro}\n${lines}\n\n${lang === 'en' ? 'Type a book\'s number or name for details.' : 'اكتب رقم الكتاب أو اسمه لتعرف تفاصيله.'}\n${lang === 'en' ? 'Store: ' : 'المتجر: '}${D.storeUrl}`;
+  const pick = lang === 'en' ? 'Pick the book number from this list.' : 'اختار رقم الكتاب من القائمة.';
+  return `${intro}\n${lines}\n\n${pick}\n${lang === 'en' ? 'Store: ' : 'المتجر: '}${D.storeUrl}`;
 }
 
 // (v1.3.0) رد «عنوان مش موجود»: حقيقة صادقة + أقرب الكتب + رابط المتجر —
 // بدون ما نكرر اسم الكتاب الوهمي بالرد، وبدون «ما بعرف».
 function notFoundReply(S, lang) {
-  const lines = D.books.map((b) => `• ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`).join('\n');
+  const lines = D.books.map((b) => `${b.n}. ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`).join('\n');
   return (S.notFound || '').replaceAll('{books}', lines);
+}
+
+// (v1.3.1) خيارات مرقّمة + عرض التحدث مع صاحب المتجر — تُلحق بالردود الرئيسية.
+// سطر التحويل بدون علامة استفهام عمداً: الترحيب لازم ما يسأل الزبون أي سؤال.
+function escalationLine(lang) {
+  return lang === 'en'
+    ? 'To talk to the store owner himself, type "owner".'
+    : 'لو بدك تحكي مع صاحب المتجر نفسه، اكتب «صاحب المتجر».';
+}
+function withEscalation(reply, lang) {
+  return `${reply}\n\n${escalationLine(lang)}`;
+}
+function optionsHint(lang) {
+  return lang === 'en'
+    ? 'Pick a book number (1-7), or type "owner" to talk to the store owner.'
+    : 'اختار رقم الكتاب (1-7)، أو اكتب «صاحب المتجر» لتحكي مع أحمد.';
+}
+
+// (v1.3.1) التنزيل معلّق — بيسأل أي كتاب (مرقّم)، وبينصح بواي فاي، وبيقول إن
+// أحمد بيبعت الـPDF على واتساب لو ضل معلّق. مبني على آلية المتجر الحقيقية:
+// التنزيل بيعيد المحاولة تلقائياً عند انقطاع الشبكة، وإذا فشل المتجر بيبعت
+// الكتاب واتساب مباشرة.
+function stuckReply(S, lang) {
+  const lines = D.books.map((b) => `${b.n}. ${b.title} — ${b.price} ${lang === 'en' ? 'shekels' : 'شيكل'}`).join('\n');
+  if (lang === 'en') {
+    return `Download stuck? Don't worry 🌿\nWhich book? Pick its number:\n${lines}\n\nTry Wi-Fi or a stronger network — the download retries on its own. If it stays stuck, Ahmad will send you the PDF here on WhatsApp directly.`;
+  }
+  return `التنزيل علّق عندك؟ لا تقلق 🌿\nأي كتاب؟ اختار رقمه:\n${lines}\n\nجرّب على واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة لحاله، ولو ضل معلّق أحمد بيبعتلك الـPDF هون مباشرة.`;
+}
+
+// (v1.3.1) طلب التحدث مع صاحب المتجر — تحويل صادق، بدون تظاهر.
+// «أحمد» لحالها ما بتكفي (ممكن تكون اسم الزبون نفسه — «أنا أحمد»)، لازم
+// نية واضحة (بدي/احكي/مع/صاحب) أو النداء المباشر «أحمد».
+// (v1.3.1) عبارات صاحب المتجر — «صاحب المتجر» صريحة، أو فعل طلب قبل اسم أحمد
+// («بدي أحمد» تحويل، أما «أنا أحمد بدي كتاب» فلا — الفعل بعد الاسم)
+const OWNER_EXPLICIT_RE = /(صاحب المتجر|صاحب المحل|المدير|المالك|موظف|احكي مع حد|اتكلم مع حد|تكلم مع حد|بدي احكي|اريد التحدث|talk to (the )?(owner|manager|human|someone|a person)|speak to (the )?(owner|manager|human)|owner|manager|human|real person)/;
+const OWNER_VERB_AHMAD_RE = /(بدي|اريد|عايز|ابغى|احكي|اتكلم|كلم|اربطني|وصلني|جيب)\s*(مع\s+)?احمد/;
+function isOwnerRequest(text) {
+  if (OWNER_EXPLICIT_RE.test(text)) return true;
+  if (text === 'احمد') return true;
+  if (OWNER_VERB_AHMAD_RE.test(text)) return true;
+  return false;
+}
+
+// (v1.3.1) «بدي كتاب» بلا عنوان محدد → قائمة الكتب (بعد ما فشلت العناوين
+// والمواضيع). لو في كلمة زيادة بعد «كتاب» ممكن تكون عنوان — بيروح لـ notFound.
+function isWantBook(text) {
+  if (/^(كتابا?|كتب|books?)$/.test(text)) return true;
+  if (/(في كتب|شو عندكم كتب|عندكم كتب|i want a book|want a book|do you have (any )?books?|any books)/.test(text)) return true;
+  const m = /^(بدي|اريد|عايز|عاوز|ابغى|ابغي|ممكن|هل يوجد|عندكم|عندك|do you have|is there|i want|want)\s+(كتابا?|كتب|a book|any book|books?)\s*$/.exec(text);
+  return Boolean(m);
 }
 
 // حارس ضد اختراع الأسعار: أي "رقم شيكل" أو "رقم%" مش من القائمة الصحيحة → الرد مرفوض
 // (v1.3.0) + ممنوع «ما بعرف» بكل صيغها + تأكيد موعد أو رسوم مخترعة.
-const BANNED_PHRASES = ['ما بعرف', 'لا اعرف', 'مش عارف', 'ما عندي فكره', 'لا ادري', 'ما ادري'];
+const BANNED_PHRASES = ['ما بعرف', 'لا اعرف', 'مش عارف', 'ما عندي فكره', 'لا ادري', 'ما ادري', 'انا احمد', 'انا صاحب المتجر'];
 function aiGuard(reply) {
   if (!reply || typeof reply !== 'string') return null;
   let text = reply.replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
@@ -495,6 +552,14 @@ async function buildReplyInner(rawText, sender, store, session) {
 
   // ── حجز موعد: آلة الحالات أولاً (الاسم واليوم إجابات حرة) ──
   if (session.state === 'awaiting_booking_name' || session.state === 'awaiting_booking_day') {
+    // (v1.3.1) طلب صاحب المتجر وسط الحجز — إلغاء الطلب وتحويل صادق.
+    // بس العبارات الصريحة: الاسم «أحمد» نفسه ممكن يكون اسم الزبون لما
+    // بينسأل عن اسمه، فما بيتحسب تحويل هون.
+    if (OWNER_EXPLICIT_RE.test(text) || OWNER_VERB_AHMAD_RE.test(text)) {
+      session.state = 'idle';
+      session.booking = null;
+      return S.handover;
+    }
     if (/^(الغاء|بطلت|الغي|كنسل|cancel)/.test(text)) {
       session.state = 'idle';
       session.booking = null;
@@ -519,7 +584,7 @@ async function buildReplyInner(rawText, sender, store, session) {
         ? 'Sorry — something went wrong while recording your request. Please try again, or write your message here.'
         : 'عذراً — صار خلل بتسجيل الطلب. جرّب تاني، أو اكتب رسالتك هون.';
     }
-    return S.bookingSaved.replaceAll('{name}', name).replaceAll('{day}', day);
+    return withEscalation(S.bookingSaved.replaceAll('{name}', name).replaceAll('{day}', day), lang);
   }
 
   // معلومات الموعد (سعر/رسوم/أوقات) — بدون بدء الحجز وبدون أي تأكيد
@@ -535,12 +600,35 @@ async function buildReplyInner(rawText, sender, store, session) {
     return S.bookingAskName;
   }
 
+  // (v1.3.1) طلب صاحب المتجر — «جاري» + أحمد بيرد بنفسه (بدون تظاهر)
+  if (isOwnerRequest(text)) {
+    session.state = 'idle';
+    return S.handover;
+  }
+
+  // (v1.3.1) التنزيل معلّق — قبل العناوين و«مش موجود» (هاد كان الخلل الحي:
+  // «معلق الكتاب في تنزيله» انحسبت بحث عن عنوان وهمي)
+  if (/(معلق|علق التنزيل|مش شغال|ما شغال|مش عم ينزل|ما عم ينزل|ما بينزل|ما نزل|التنزيل|تنزيل|download|stuck|not downloading|didn.t download)/.test(text)) {
+    session.state = 'awaiting_book';
+    session.lastTopicBooks = null;
+    session.lastBook = null;
+    return withEscalation(stuckReply(S, lang), lang);
+  }
+
+  // (v1.3.1) اختيار برقم — موضعي من قائمة المواضيع إذا كانت معروضة
+  // («2» بعد قائمة إيمان = الكتاب التاني بالقائمة)، وإلا الرقم العام 1-7.
   if (/^[1-7]$/.test(text)) {
-    const book = D.books[Number(text) - 1];
+    const n = Number(text);
+    let book = null;
+    if (Array.isArray(session.lastTopicBooks) && session.lastTopicBooks.length && n <= session.lastTopicBooks.length) {
+      book = D.books[session.lastTopicBooks[n - 1] - 1];
+    } else {
+      book = D.books[n - 1];
+    }
     session.state = 'idle';
     session.lastBook = book.n;
     session.lastTopicBooks = null;
-    return bookDetail(book, S);
+    return withEscalation(bookDetail(book, S), lang);
   }
 
   const named = D.books.find(
@@ -550,14 +638,14 @@ async function buildReplyInner(rawText, sender, store, session) {
     session.state = 'idle';
     session.lastBook = named.n;
     session.lastTopicBooks = null;
-    return bookDetail(named, S);
+    return withEscalation(bookDetail(named, S), lang);
   }
 
   // (v1.3.0) متابعة من السياق: «وكم سعره؟» / «بدي إياه» / «الأول»
   const follow = resolveFollowUp(text, rawText, session);
   if (follow) {
     session.state = 'idle';
-    return follow;
+    return withEscalation(follow, lang);
   }
 
   // (v1.3.0) مواضيع: «كتاب عن الإيمان» → كتب الإيمان (مش عنوان وهمي)
@@ -566,60 +654,70 @@ async function buildReplyInner(rawText, sender, store, session) {
     session.lastTopicBooks = topic.books;
     session.lastBook = null;
     session.state = 'awaiting_book';
-    return topicReply(topic, S, lang);
+    return withEscalation(topicReply(topic, S, lang), lang);
+  }
+
+  // (v1.3.1) بدي كتاب (بدون عنوان محدد) → قائمة الكتب — قبل «عنوان مش موجود»
+  // عشان «بدي كتاب» ما تنفهم كبحث عن عنوان وهمي.
+  if (isWantBook(text)) {
+    session.state = 'awaiting_book';
+    session.lastTopicBooks = null;
+    return withEscalation(S.bookList + '\n\n' + (S.bookListSuffix || ''), lang);
+  }
+
+  // (v1.3.1) التسليم — آلية الاستلام بخمس خطوات (قبل الوصل — «بيوصل» فيها «وصل»)
+  if (/(توصيل|توصل|شحن|بيوصل|ديليفري|استلم|استلام|تسليم|وين الكتاب|بيوصلني|كيف بستلم|delivery|shipping|receive|how do i (receive|get))/.test(text)) {
+    session.state = 'idle';
+    session.lastTopicBooks = null;
+    return `${S.deliveryText}\n\n${optionsHint(lang)}`;
   }
 
   // (v1.3.0) عنوان مش موجود: حقيقة صادقة + أقرب الكتب + رابط المتجر
   if (/((هل يوجد|عندكم|في|بدي|اريد|عندك|do you have|is there) (كتاب|كتب|a book|any book))|كتاب /.test(text)) {
     session.state = 'idle';
-    return notFoundReply(S, lang);
-  }
-
-  // التوصيل (قبل الوصل — «بيوصل» فيها «وصل»)
-  if (/(توصيل|توصل|شحن|بيوصل|ديليفري|delivery|shipping)/.test(text)) {
-    session.state = 'idle';
-    return S.deliveryText;
+    return `${notFoundReply(S, lang)}\n\n${optionsHint(lang)}`;
   }
 
   if (/(وصل|اثبات|دفعت|حولت|حوّلت|تم الدفع|صوره|صورة|receipt|payment proof|i paid|paid)/.test(text)) {
     session.state = 'awaiting_receipt';
-    return S.receiptAck;
+    return withEscalation(S.receiptAck, lang);
   }
 
   if (/(كوبون|خصم|كود خصم|تخفيض|coupon|discount)/.test(text)) {
     session.state = 'idle';
-    return S.couponText;
+    return withEscalation(S.couponText, lang);
   }
 
-  if (/(كتب|قائمه|اسعار|الاسعار|كم سعر|بكم|سعر|books|book list|prices)/.test(text)) {
+  if (/(كتب|قائمه|اسعار|الاسعار|كم سعر|بكم|سعر|كتاب|books|book list|prices|\bbook\b|price|how much)/.test(text)) {
     session.state = 'awaiting_book';
-    return S.bookList + '\n\n' + (S.bookListSuffix || '');
+    session.lastTopicBooks = null;
+    return withEscalation(S.bookList + '\n\n' + (S.bookListSuffix || ''), lang);
   }
 
   if (/(اشتري|شراء|اطلب|طلب|ادفع|الدفع|كيف ادفع|طريقه الدفع|حساب|محفظه|how to buy|how do i buy|\bbuy\b|\border\b)/.test(text)) {
     session.state = 'idle';
-    return S.buySteps;
+    return withEscalation(S.buySteps, lang);
   }
 
   if (/(رابط|الموقع|المتجر|لينك|link|store link|website)/.test(text)) {
-    return S.storeLinkText;
+    return withEscalation(S.storeLinkText, lang);
   }
 
   if (/(مسابقه|مسابقة|اربح|100 دولار|جائزه|هديه|contest|win 100|100 dollars)/.test(text)) {
-    return S.contestText;
+    return withEscalation(S.contestText, lang);
   }
 
   if (/(ساعات|دوام|متى|اوقات|بترد|بتفتح|بتسكر|hours|open)/.test(text)) {
-    return S.hoursText;
+    return withEscalation(S.hoursText, lang);
   }
 
-  if (/(سلام|مرحبا|هلا|اهلا|صباح|مساء|هاي|hello|hi\b)/.test(text) || text === '') {
+  // (v1.3.1) تحية — دايماً الترحيب + خيارات مرقّمة، بدون أي سؤال.
+  // الزبون بيختار رقم، ما بينسأل «شو قصدك؟» ولا «شو بتحب؟».
+  if (/(سلام|مرحبا|هلا|اهلا|صباح|مساء|هاي|كيفك|كيف حالك|كيف الحال|اخبارك|شو اخبارك|hello|hi\b|hey\b|salam\b|good morning|good evening)/.test(text) || text === '') {
     session.state = 'idle';
-    if (!session.greeted) {
-      session.greeted = true;
-      return S.greeting;
-    }
-    return (await askAI(rawText, session)) || S.fallbackText;
+    session.lastTopicBooks = null;
+    session.greeted = true;
+    return withEscalation(S.greeting, lang);
   }
 
   return (await askAI(rawText, session)) || S.fallbackText;
@@ -1443,6 +1541,43 @@ app.post('/appointments/:id/contacted', async (req, res) => {
   return res.json({ ok: true, contacted: true });
 });
 
+// (v1.3.1) موافقة المدير — أحمد بيضغط «✅ المدير موافق» على محادثة
+// بلوحة التحكم، والبوت بيبعت للزبون: «تم، المدير موافق على طلبك، يرجى
+// الانتظار». الرسالة بتتبعت بس لما أحمد يضغط — البوت ما بيدّعي موافقة لحاله.
+// الزبون بيتحدد من جلسات الذاكرة بآخر 4 أرقام (الرقم الكامل ما بينحفظ أبداً).
+const APPROVAL_TEXT = 'تم، المدير موافق على طلبك، يرجى الانتظار';
+function findJidByMask(mask) {
+  const m = String(mask || '').replace(/\D/g, '').slice(-4);
+  if (m.length !== 4) return null;
+  for (const key of sessions.keys()) {
+    if (typeof key === 'string' && key.endsWith('@s.whatsapp.net') && maskJid(key) === m) return key;
+  }
+  return null;
+}
+async function approveByMask(mask) {
+  const jid = findJidByMask(mask);
+  if (!jid) {
+    throw Object.assign(new Error('ما لقيت محادثة بهاد الرقم — لازم الزبون يكون حكى مع البوت بعد آخر إعادة تشغيل.'), { status: 404, code: 'unknown_mask' });
+  }
+  // الاختبارات بتحط مرسل وهمي (waSenderOverride)؛ والـ MOCK بيسمح بالإرسال
+  // الوهمي؛ غير هيك لازم سوكيت واتساب متصل فعلاً.
+  const canSend = Boolean(waSenderOverride) || MOCK || getConnectionState().connected;
+  if (!canSend) {
+    throw Object.assign(new Error('واتساب مش متصل حالياً — أعد المحاولة بعد قليل.'), { status: 503, code: 'whatsapp_not_connected' });
+  }
+  await sendWhatsApp(jid, APPROVAL_TEXT);
+  void logBotMessage(maskJid(jid), 'out', 'text', APPROVAL_TEXT);
+  return { jid, mask: maskJid(jid) };
+}
+app.post('/approve', async (req, res) => {
+  try {
+    const r = await approveByMask(req.body && req.body.mask);
+    return res.json({ ok: true, approved: true, mask: r.mask });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
 // GET /bot-state — حالة البوت للوحة التحكم.
 app.get('/bot-state', async (_req, res) => {
   const s = getConnectionState();
@@ -1515,6 +1650,16 @@ module.exports = {
   countMessagesToday,
   testSessions,
   // العقل v1.3.0 — مواضيع، ذاكرة، مواعيد، لغة
+  // (v1.3.1) تسليم، خيارات مرقّمة، تحويل لصاحب المتجر، موافقة المدير
+  APPROVAL_TEXT,
+  approveByMask,
+  findJidByMask,
+  isOwnerRequest,
+  isWantBook,
+  escalationLine,
+  withEscalation,
+  optionsHint,
+  stuckReply,
   normalize,
   detectLang,
   matchTopic,

@@ -80,7 +80,7 @@
   <!-- المحادثات -->
   <section>
     <h2>👥 محادثات الزباين</h2>
-    <p class="muted">الأرقام ظاهرة بآخر 4 أرقام بس — حماية لخصوصية الزباين.</p>
+    <p class="muted">الأرقام ظاهرة بآخر 4 أرقام بس — حماية لخصوصية الزباين. زر «✅ المدير موافق» بيبعت للزبون: «تم، المدير موافق على طلبك، يرجى الانتظار» — بس لما تضغطه إنت.</p>
     <div id="convBox"><p class="muted">عم بجيب المحادثات…</p></div>
     <div class="row" style="margin-top:8px">
       <button class="btn-ghost" onclick="loadConversations()">🔄 تحديث المحادثات</button>
@@ -247,6 +247,7 @@ async function loadConversations() {
       html += '<div class="conv" onclick="this.classList.toggle(\'open\')">' +
         '<div class="head">•••• ' + esc(c.senderMask) + ' — ' + esc(c.messageCount) + ' رسالة</div>' +
         '<div class="small">آخر رسالة: ' + esc(fmtTime(c.lastMessageAt)) + '</div>' +
+        '<div class="row" style="margin-top:8px"><button class="btn-green" onclick="event.stopPropagation(); approveCustomer(\'' + esc(c.senderMask) + '\', this)">✅ المدير موافق</button></div>' +
         '<div class="msgs">' +
         c.messages.map(m =>
           '<div class="msg ' + (m.direction === 'in' ? 'in' : 'out') + '">' +
@@ -272,6 +273,26 @@ async function loadConversations() {
   }
 }
 
+// ── موافقة المدير (v1.3.1) — بيبعت للزبون «تم، المدير موافق على طلبك،
+ // يرجى الانتظار» بس لما أحمد يضغط الزر. البوت ما بيدّعي موافقة لحاله.
+async function approveCustomer(mask, btn) {
+  try {
+    hideErr();
+    btn.disabled = true;
+    btn.textContent = '⏳ جاري الإرسال…';
+    await api('/approve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mask })
+    });
+    btn.textContent = '✅ تم إرسال الموافقة';
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = '✅ المدير موافق';
+    showErr('ما قدرت أبعت الموافقة: ' + e.message);
+  }
+}
+
 // ── طلبات المواعيد ──
 async function loadAppointments() {
   try {
@@ -289,7 +310,10 @@ async function loadAppointments() {
         '<b>' + esc(a.name || 'بدون اسم') + '</b> — •••• ' + esc(a.sender_mask || '????') + '<br>' +
         '<span>📅 اليوم المفضل: ' + esc(a.day || '—') + '</span><br>' +
         '<span class="small">' + esc(fmtTime(a.created_at)) + ' — ' + (isNew ? '🆕 جديد — لسا ما تم التواصل' : '✅ تم التواصل') + '</span>' +
-        (isNew ? '<div class="row" style="margin-top:8px"><button class="btn-green" onclick="markContacted(' + a.id + ', this)">✅ تم التواصل</button></div>' : '') +
+        '<div class="row" style="margin-top:8px">' +
+        (isNew ? '<button class="btn-green" onclick="markContacted(' + a.id + ', this)">✅ تم التواصل</button>' : '') +
+        '<button class="btn-green" onclick="approveCustomer(\'' + esc(a.sender_mask || '') + '\', this)">✅ المدير موافق</button>' +
+        '</div>' +
         '</div>';
     }).join('');
   } catch (e) {

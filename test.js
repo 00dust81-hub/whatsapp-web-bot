@@ -18,6 +18,7 @@ const {
   normalizePhone, normalizePhoneToJid, sha256Hex,
   setWhatsAppSender, getConnectionState, sendWhatsAppCode, handleIncoming,
   CODE_TEXT, requestPairingCode, setPairingCodeRequester, generatePairingCode,
+  APPROVAL_TEXT, approveByMask, findJidByMask,
 } = require('./server.js');
 
 const CATALOG_PRICES = [3, 7, 8, 10, 12];
@@ -207,11 +208,12 @@ async function check(name, fn) {
   globalThis.fetch = fakeSupabase;
 
   // ── العقل (منقول من بوت Cloud API) ──
-  await check('التحية: رد احترافي فيه اسم المتجر وعرض مساعدة', async () => {
+  await check('التحية: رد احترافي + خيارات مرقّمة، بدون أي سؤال', async () => {
     const r = await buildReply('مرحبا', 't-greet');
     assert.ok(r.includes('د. صلاح زعرب'), 'لا يوجد اسم المتجر');
-    assert.ok(r.includes('الكتب') && r.includes('كيف أشتري'), 'لا يوجد عرض مساعدة');
-    assert.ok(r.includes('شو بتحب'), 'لا ينتهي بسؤال');
+    assert.ok(r.includes('1. فإنك بأعيننا') && r.includes('7. مقبرة القرارات الصغيرة'), `لا توجد خيارات مرقّمة: ${r}`);
+    assert.ok(!r.includes('؟'), 'الترحيب لازم ما يسأل الزبون');
+    assert.ok(!r.includes('شو بتحب'), 'الترحيب لسا بيسأل «شو بتحب»');
   });
 
   await check('التحية (السلام عليكم) → نفس الترحيب الاحترافي', async () => {
@@ -556,13 +558,14 @@ async function check(name, fn) {
   // ── لوحة التحكم (v1.2.0) ──
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  await check('لوحة التحكم: /test-chat — أول «مرحبا» → الترحيب، وتاني مرة → رد الذكاء، وما بتتسجّل', async () => {
+  await check('لوحة التحكم: /test-chat — أول «مرحبا» وتاني مرة → الترحيب مع الخيارات، وما بتتسجّل', async () => {
     const srv = app.listen(0);
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
       const saved = globalThis.fetch;
-      // الذكاء بيرجع رد ثابت وهمي — عشان تاني «مرحبا» ما تعتمد على الشبكة
+      // (v1.3.1) التحية دايماً بترجع الترحيب مع الخيارات — الذكاء الوهمي هون
+      // احتياطي بس، عشان ما تعتمد على الشبكة لو وصلت رسالة للذكاء
       globalThis.fetch = async (url, opts) => {
         if (typeof url === 'string' && url.includes('text.pollinations.ai')) {
           return { ok: true, text: async () => 'أهلاً فيك مرة تانية! شو بتحب تشوف؟' };
@@ -575,9 +578,11 @@ async function check(name, fn) {
         const f = await first.json();
         assert.ok(f.reply.includes('د. صلاح زعرب'), `الرد الأول: ${f.reply}`);
 
+        // (v1.3.1) تاني «مرحبا» → الترحيب مع الخيارات من جديد، بدون أسئلة
         const second = await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t1' }) });
         const s = await second.json();
-        assert.ok(s.reply.includes('مرة تانية'), `الرد التاني: ${s.reply}`);
+        assert.ok(s.reply.includes('1. فإنك بأعيننا'), `الرد التاني لازم يكون الترحيب مع الخيارات: ${s.reply}`);
+        assert.ok(!s.reply.includes('؟'), 'الترحيب ما لازم يسأل الزبون');
 
         // جلسة جديدة → الترحيب من جديد
         const fresh = await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t2' }) });
@@ -960,6 +965,8 @@ async function check(name, fn) {
       assert.ok(captured.includes('المسابقة'), 'الـ prompt ما فيه المسابقة');
       assert.ok(captured.includes('لا تؤكد أي موعد'), 'الـ prompt ما فيه قاعدة المواعيد');
       assert.ok(captured.includes('ما بعرف'), 'الـ prompt لازم يذكر منع «ما بعرف» صراحة');
+      assert.ok(captured.includes('مكتبتي'), 'الـ prompt لازم يذكر آلية التسليم («مكتبتي»)');
+      assert.ok(captured.includes('صاحب المتجر'), 'الـ prompt لازم يذكر التحويل لصاحب المتجر');
     } finally {
       globalThis.fetch = saved;
     }
@@ -976,6 +983,168 @@ async function check(name, fn) {
     } finally {
       applyReplies(JSON.parse(JSON.stringify(REPLIES)));
     }
+  });
+
+
+  // ── العقل v1.3.1 — تسليم، خيارات مرقّمة، صاحب المتجر، موافقة، ذكاء ────
+
+  await check('v1.3.1: التنزيل معلّق → بيسأل أي كتاب + أحمد بيبعت PDF، مش قائمة «مش موجود»', async () => {
+    const r = await buildReply('التنزيل معلق', 'v131-stuck1');
+    assert.ok(r.includes('أي كتاب؟') || r.includes('اختار رقمه'), `الرد: ${r}`);
+    assert.ok(r.includes('أحمد بيبعتلك'), `الرد لازم يقول أحمد بيبعت الـPDF: ${r}`);
+    assert.ok(r.includes('PDF'), `الرد: ${r}`);
+    assert.ok(r.includes('1. فإنك بأعيننا') && r.includes('7. مقبرة القرارات الصغيرة'), `الرد لازم فيه خيارات مرقّمة: ${r}`);
+    assert.ok(!r.includes('ما لقيت كتاب'), 'البوت رجّع قائمة «مش موجود» للتنزيل المعلق!');
+    const live = await buildReply('أنا والله بدي كتاب بس معلق الكتاب في تنزيله', 'v131-stuck2');
+    assert.ok(live.includes('أحمد بيبعتلك'), `رسالة الزبون الحقيقي: ${live}`);
+    assert.ok(!live.includes('ما لقيت كتاب'), 'رسالة الزبون الحقيقي رجعت «مش موجود»!');
+    const notWorking = await buildReply('مش شغال', 'v131-stuck3');
+    assert.ok(notWorking.includes('التنزيل علّق'), `«مش شغال»: ${notWorking}`);
+    const enStuck = await buildReply('download stuck', 'v131-stuck4');
+    assert.ok(enStuck.includes('Download stuck') && enStuck.includes('PDF'), `الرد الإنجليزي: ${enStuck}`);
+  });
+
+  await check('v1.3.1: آلية التسليم — 5 خطوات + «مكتبتي» + رقم الدفع', async () => {
+    const r = await buildReply('كيف بستلم الكتاب', 'v131-del1');
+    assert.ok(r.includes('1.') && r.includes('5.'), `الرد: ${r}`);
+    assert.ok(r.includes('مكتبتي'), `الرد لازم يذكر «مكتبتي»: ${r}`);
+    assert.ok(r.includes('0599624258'), `الرد: ${r}`);
+    assert.ok(r.includes('أحمد بيأكّد الدفع'), `الرد: ${r}`);
+    assert.ok(r.includes('جوال باي'), `الرد: ${r}`);
+    const where = await buildReply('وين الكتاب', 'v131-del2');
+    assert.ok(where.includes('مكتبتي'), `«وين الكتاب»: ${where}`);
+    const receipt = await buildReply('دفعت', 'v131-del3');
+    assert.ok(receipt.includes('مكتبتي'), `تأكيد الوصل لازم يذكر التسليم: ${receipt}`);
+    const buy = await buildReply('كيف أشتري', 'v131-del4');
+    assert.ok(buy.includes('5.') && buy.includes('مكتبتي'), `خطوات الشراء لازم فيها خطوة التسليم: ${buy}`);
+  });
+
+  await check('v1.3.1: خيارات مرقّمة — «3» بعد الترحيب → الكتاب 3، و«2» بعد قائمة مواضيع → التاني بالقائمة', async () => {
+    const g = await buildReply('السلام عليكم', 'v131-opt1');
+    assert.ok(g.includes('1. فإنك بأعيننا') && g.includes('7. مقبرة القرارات الصغيرة'), `الترحيب: ${g}`);
+    assert.ok(!g.includes('؟'), 'الترحيب لازم ما يسأل الزبون');
+    const third = await buildReply('3', 'v131-opt1');
+    assert.ok(third.includes('ملامح غزة') && third.includes('10 شيكل'), `«3» بعد الترحيب: ${third}`);
+    await buildReply('هل يوجد كتاب ايمان', 'v131-opt2');
+    const second = await buildReply('2', 'v131-opt2');
+    assert.ok(second.includes('الكون كله يسبح لله') && second.includes('8 شيكل'), `«2» بعد قائمة إيمان لازم يكون التاني بالقائمة: ${second}`);
+    assert.ok(!second.includes('وجدت نفسي'), '«2» رجع الكتاب العام رقم 2 بدل التاني بالقائمة!');
+  });
+
+  await check('v1.3.1: صاحب المتجر — «جاري» + أحمد بيرد بنفسه، و«أنا أحمد» مش تحويل', async () => {
+    const r = await buildReply('بدي احكي مع صاحب المتجر', 'v131-own1');
+    assert.ok(r.startsWith('جاري'), `الرد لازم يبدأ بـ «جاري»: ${r}`);
+    assert.ok(r.includes('أحمد بيرد عليك بنفسه'), `الرد: ${r}`);
+    const r2 = await buildReply('بدي صاحب المتجر', 'v131-own2');
+    assert.ok(r2.startsWith('جاري'), `الرد: ${r2}`);
+    const en = await buildReply('talk to the owner', 'v131-own3');
+    assert.ok(en.includes('Ahmad himself'), `الرد الإنجليزي: ${en}`);
+    // «أنا أحمد» اسم الزبون — مش طلب تحويل
+    const saved = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (typeof url === 'string' && url.includes('text.pollinations.ai')) return { ok: false, status: 402, text: async () => '' };
+      return fakeSupabase(url, opts);
+    };
+    try {
+      const name = await buildReply('أنا أحمد', 'v131-own4');
+      assert.ok(!name.startsWith('جاري'), `«أنا أحمد» انحسبت طلب تحويل: ${name}`);
+    } finally {
+      globalThis.fetch = saved;
+    }
+    // الحارس بيرفض تظاهر الذكاء إنه أحمد
+    const saved2 = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => ({ ok: true, text: async () => 'أنا أحمد، أهلاً فيك! شو بدك؟' });
+      assert.strictEqual(await askAI('مين إنت؟'), null, 'الحارس ما رفض «أنا أحمد»');
+    } finally {
+      globalThis.fetch = saved2;
+    }
+  });
+
+  await check('v1.3.1: موافقة المدير — /approve بيبعت النص بالظبط، ومجهول → 404، وبدون اتصال → 503', async () => {
+    const jid = '970599888777@s.whatsapp.net';
+    await buildReply('مرحبا', jid); // بتفتح جلسة (القناع 8777)
+    assert.strictEqual(findJidByMask('8777'), jid, 'القناع لازم يلاقي الجلسة');
+    assert.strictEqual(findJidByMask('0000'), null, 'قناع مجهول لازم يرجع null');
+    assert.strictEqual(findJidByMask('????'), null, 'قناع مش أرقام لازم يرجع null');
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const post = (mask) => realFetch(`${base}/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mask }) });
+    try {
+      sent.length = 0;
+      const okRes = await post('8777');
+      assert.strictEqual(okRes.status, 200, `approve: ${okRes.status}`);
+      const okBody = await okRes.json();
+      assert.strictEqual(okBody.ok, true);
+      assert.strictEqual(okBody.approved, true);
+      assert.strictEqual(okBody.mask, '8777');
+      assert.strictEqual(sent.length, 1, 'لازم رسالة واتساب واحدة تنبعت');
+      assert.strictEqual(sent[0].jid, jid);
+      assert.strictEqual(sent[0].body, APPROVAL_TEXT, `النص لازم يكون بالظبط: ${sent[0].body}`);
+      assert.strictEqual(sent[0].body, 'تم، المدير موافق على طلبك، يرجى الانتظار');
+
+      const unknown = await post('0000');
+      assert.strictEqual(unknown.status, 404);
+      assert.strictEqual((await unknown.json()).reason, 'unknown_mask');
+
+      // بدون مرسل وهمي وبدون سوكيت متصل → 503
+      setWhatsAppSender(null);
+      try {
+        const noSock = await post('8777');
+        assert.strictEqual(noSock.status, 503);
+        assert.strictEqual((await noSock.json()).reason, 'whatsapp_not_connected');
+      } finally {
+        setWhatsAppSender(async (jj, body) => { sent.push({ jid: jj, body }); return { mock: true }; });
+      }
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.3.1: ذكاء بدون استجواب — «السلام عليكم» ترحيب + خيارات، و«هاد؟» سؤال واحد بس', async () => {
+    const g = await buildReply('السلام عليكم', 'v131-smart1');
+    assert.ok(g.includes('1. فإنك بأعيننا'), `الترحيب: ${g}`);
+    assert.ok(!g.includes('؟'), 'الترحيب فيه علامة استفهام — البوت عم يسأل');
+    assert.ok(!g.includes('شو بتحب'), 'الترحيب لسا بيسأل «شو بتحب»');
+    const saved = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (typeof url === 'string' && url.includes('text.pollinations.ai')) return { ok: false, status: 402, text: async () => '' };
+      return fakeSupabase(url, opts);
+    };
+    try {
+      const r = await buildReply('هاد؟', 'v131-smart2');
+      const q = (r.match(/؟/g) || []).length;
+      assert.ok(q <= 1, `سؤال توضيحي واحد بس، وصل ${q}: ${r}`);
+      assert.ok(r.includes('اختار رقم الكتاب') || r.includes('الكتب'), `لازم خيارات مع السؤال: ${r}`);
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  await check('v1.3.1: صيغ كتيرة — 11 تحية و 6 صيغ «بدي كتاب» كلها بتوصل صح', async () => {
+    const greetingsAr = ['السلام عليكم', 'مرحبا', 'هلا', 'أهلا', 'صباح الخير', 'مساء الخير', 'كيفك', 'كيف حالك', 'هاي'];
+    for (let i = 0; i < greetingsAr.length; i++) {
+      const r = await buildReply(greetingsAr[i], `v131-greet-${i}`);
+      assert.ok(r.includes('د. صلاح زعرب') && r.includes('1. فإنك بأعيننا'), `تحية «${greetingsAr[i]}»: ${r.slice(0, 80)}`);
+      assert.ok(!r.includes('؟'), `تحية «${greetingsAr[i]}» فيها سؤال`);
+    }
+    const greetingsEn = ['hello', 'hi'];
+    for (let i = 0; i < greetingsEn.length; i++) {
+      const r = await buildReply(greetingsEn[i], `v131-greet-en-${i}`);
+      assert.ok(r.includes('Dr. Salah Zarab') && r.includes('1. فإنك بأعيننا'), `تحية «${greetingsEn[i]}»: ${r.slice(0, 100)}`);
+      assert.ok(!r.includes('؟'), `تحية «${greetingsEn[i]}» فيها سؤال`);
+    }
+    const wantBook = ['بدي كتاب', 'عايز كتاب', 'أريد كتاباً', 'في كتب؟', 'شو عندكم كتب'];
+    for (let i = 0; i < wantBook.length; i++) {
+      const r = await buildReply(wantBook[i], `v131-want-${i}`);
+      assert.ok(r.includes('كتب المتجر') && r.includes('1. فإنك بأعيننا'), `«${wantBook[i]}»: ${r.slice(0, 100)}`);
+      assert.ok(!r.includes('ما لقيت كتاب'), `«${wantBook[i]}» رجعت «مش موجود»!`);
+    }
+    const enWant = await buildReply('I want a book', 'v131-want-en');
+    assert.ok(enWant.includes('Store books') && enWant.includes('shekels'), `«I want a book»: ${enWant.slice(0, 100)}`);
+    const price = await buildReply('كم السعر؟', 'v131-price-var');
+    assert.ok(price.includes('كتب المتجر'), `«كم السعر؟»: ${price.slice(0, 100)}`);
   });
 
   console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);
