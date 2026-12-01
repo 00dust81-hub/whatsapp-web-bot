@@ -336,6 +336,9 @@ app.use((req, res, next) => {
 // • /health (الـ keep-alive + فحص Render الصحي) و /status (حالة عامة بدون أسرار).
 // • /verify-code (صفحة دخول المتجر #/phone-login بتناديه من متصفح الزبون
 //   بدون رمز — والكود نفسه (6 أرقام) هو المصادقة).
+// • /verify-order-code — مفتوح عمداً: المتجر بيناديه من متصفح الزبون
+//   بدون رمز للتحقق من شفرة كتاب مكتمل؛ بيرجع بس {valid, title} بدون
+//   أي بيانات زبون، ومحدود المحاولات (10 / 15 دقيقة لكل IP).
 // • /send-code — مفتوح عمداً: دخول الهاتف من المتجر (#/phone-login،
 //   «أرسل لي الكود واتساب») بيناديه من متصفح الزبون بدون رمز؛ قفله
 //   بيكسر دخول الهاتف كاملاً. الإساءة منه محدودة: حرق حصة الأكواد بس،
@@ -347,7 +350,7 @@ app.use((req, res, next) => {
 // كل شي تاني — بما فيه /qr و /qr.png و /pair (تسليم الجلسة — الأولوية
 // القصوى) و /config و /pause و /stop وكل قراءات اللوحة — بيحتاج
 // Authorization: Bearer <PANEL_TOKEN> أو رمز جلسة صادر صالح.
-const PANEL_PUBLIC_PATHS = new Set(['/health', '/status', '/verify-code', '/send-code', '/panel-login']);
+const PANEL_PUBLIC_PATHS = new Set(['/health', '/status', '/verify-code', '/send-code', '/panel-login', '/verify-order-code']);
 function requirePanelAuth(req, res, next) {
   if (req.method === 'OPTIONS') return next();
   if (PANEL_PUBLIC_PATHS.has(req.path)) return next();
@@ -2822,6 +2825,76 @@ app.get('/lookup-code', async (req, res) => {
   }
 });
 
+// (v1.5.6) التحقق العام من شفرة طلب مكتمل — للمتجر، مش للوحة.
+// GET /verify-order-code?code=ZR-XXXXXX — عامة (بلا توكن) لأن المتجر على
+// https://00dust81-hub.github.io بيناديها من متصفح الزبون بعد الدفع،
+// والزبون بيستلم كتابه بمكانه بالمتجر بدون انتقال لصفحة تانية.
+// الرد بس {valid, title} عند الصلاحية — أبداً ما بيرجع أي بيانات زبون
+// (لا رقم، لا mask، لا طريقة دفع). شفرة طلب كتاب → {valid:false,
+// hint:'book_request'}؛ شفرة شراء مش مكتملة أو مش موجودة → {valid:false}.
+// حد المعدل: 10 محاولات / 15 دقيقة لكل IP (بالذاكرة — السيرفر نسخة وحدة
+// على Render)، على هاي النقطة بس. كود فاضي → 400 {ok:false,
+// error:'missing_code'}؛ بعد الحد → 429 {ok:false, error:'rate_limited'}.
+const VERIFY_ORDER_CODE_MAX = 10;
+const VERIFY_ORDER_CODE_WINDOW_MS = 15 * 60 * 1000;
+const verifyOrderCodeAttempts = new Map(); // ip → { count, firstAt }
+function verifyOrderCodeClientIp(req) {
+  const xff = String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim();
+  if (xff) return xff; // Render (وغيره) بيحط IP الزبون الحقيقي هون
+  return req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+function verifyOrderCodeRateLimited(ip) {
+  const now = Date.now();
+  const a = verifyOrderCodeAttempts.get(ip);
+  if (!a) return false;
+  if (now - a.firstAt > VERIFY_ORDER_CODE_WINDOW_MS) { verifyOrderCodeAttempts.delete(ip); return false; }
+  return a.count >= VERIFY_ORDER_CODE_MAX;
+}
+function recordVerifyOrderCodeAttempt(ip) {
+  const now = Date.now();
+  const a = verifyOrderCodeAttempts.get(ip);
+  if (!a || now - a.firstAt > VERIFY_ORDER_CODE_WINDOW_MS) verifyOrderCodeAttempts.set(ip, { count: 1, firstAt: now });
+  else a.count += 1;
+}
+function clearVerifyOrderCodeAttempts() { verifyOrderCodeAttempts.clear(); } // للاختبارات فقط
+async function verifyOrderCode(codeInput) {
+  const raw = String(codeInput || '').trim();
+  if (!raw) {
+    throw Object.assign(new Error('اكتب الشفرة أولاً.'), { status: 400, code: 'missing_code' });
+  }
+  const code = normalizeOrderCode(raw.replace(/[\s-]/g, ''));
+  if (!code) return { valid: false };
+  const pRows = await fetchPurchasesByCode(code);
+  if (pRows.length) {
+    const r = pRows[0];
+    if (r.status === 'done') return { valid: true, title: r.book_title || '' };
+    return { valid: false };
+  }
+  const bRows = await fetchBookRequestsByCode(code);
+  if (bRows.length) return { valid: false, hint: 'book_request' };
+  return { valid: false };
+}
+app.get('/verify-order-code', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  const raw = String(req.query.code || '').trim();
+  if (!raw) {
+    return res.status(400).json({ ok: false, error: 'missing_code' });
+  }
+  const ip = verifyOrderCodeClientIp(req);
+  if (verifyOrderCodeRateLimited(ip)) {
+    return res.status(429).json({ ok: false, error: 'rate_limited' });
+  }
+  recordVerifyOrderCodeAttempt(ip);
+  try {
+    const r = await verifyOrderCode(raw);
+    return res.json(r);
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
 // POST /purchases/:id/confirm — أحمد بيأكّد الدفع من اللوحة.
 // GET /referrals — نقرات روابط المسوّقين (للوحة التحكم).
 // ?ref=ZR-XXXXXX لتصفية مسوّق واحد، ?limit= للحد (افتراضي 100، أقصى 500).
@@ -3104,6 +3177,7 @@ module.exports = {
   clearIssuedPanelTokens,
   clearPanelLoginFailures,
   clearAllPanelLoginAttempts,
+  clearVerifyOrderCodeAttempts,
   // Supabase: أي مفتاح بينبعت (service أولاً — للاختبارات)
   supabaseRpc,
   sbHeaders,
