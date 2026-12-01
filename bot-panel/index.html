@@ -146,7 +146,7 @@
   <!-- الطلبات -->
   <section>
     <h2>🛒 الطلبات (شراء موجَّه)</h2>
-    <p class="muted">طلبات شراء من البوت — بانتظار تأكيدك للدفع. الزر «✅ تأكيد الدفع» بيبعت للزبون «تم تأكيد الدفع ✅» وبيطلب منه شفرته من الموقع. البوت ما بيأكّد أي دفع لحاله — التأكيد بس لما تضغط إنت.</p>
+    <p class="muted">طلبات شراء من البوت — بانتظار تأكيدك للدفع. الزر «✅ تأكيد الدفع» بيبعت للزبون رسالة إتمام فيها شفرة الطلب ورابط المتجر. الشفرة بتتولد تلقائياً لما يوصل الوصل، وبتقدر تغيّرها بالحقل قبل ما تأكّد. البوت ما بيأكّد أي دفع لحاله — التأكيد بس لما تضغط إنت.</p>
     <div id="purchBox"><p class="muted">عم بجيب الطلبات…</p></div>
     <div class="row" style="margin-top:8px">
       <button class="btn-ghost" onclick="loadPurchases()">🔄 تحديث الطلبات</button>
@@ -156,7 +156,7 @@
   <!-- طلبات الكتب -->
   <section>
     <h2>📚 طلبات الكتب</h2>
-    <p class="muted">طلبات كتب مش موجودة بالمتجر — الزبون طلب كتاب والبوت وعد يعملو ياه. «✅ تأكيد الطلب» بيبعت للزبون «تم تأكيد طلب كتابك ✅». العربون (نصف المبلغ) بيتأكّد من عندك إنت بس — البوت ما بيأكّد أي دفع من صورة.</p>
+    <p class="muted">طلبات كتب مش موجودة بالمتجر — الزبون طلب كتاب والبوت وعد يعملو ياه. «✅ تأكيد الطلب» بيبعت للزبون رسالة إتمام فيها شفرة الطلب ورابط المتجر. الشفرة بتتولد تلقائياً لما ينحفظ الطلب، وبتقدر تغيّرها بالحقل قبل ما تأكّد. العربون (نصف المبلغ) بيتأكّد من عندك إنت بس — البوت ما بيأكّد أي دفع من صورة.</p>
     <div id="bookreqBox"><p class="muted">عم بجيب طلبات الكتب…</p></div>
     <div class="row" style="margin-top:8px">
       <button class="btn-ghost" onclick="loadBookRequests()">🔄 تحديث طلبات الكتب</button>
@@ -175,7 +175,7 @@
   <!-- الصيانة -->
   <section>
     <h2>🔧 الصيانة — لسند</h2>
-    <p class="muted">تذاكر صيانة — لسند (الدعم). زبون عنده مشكلة بالموقع أو الكتاب ما وصله — التذكرة بتوصل لسند، هو بيفحص حساب الزبون بالشفرة وبيصلّحها، وبس تتصلّح اضغط «✅ تم الإصلاح» عشان البوت يبلّغ الزبون. البوت ما بيدّعي أبداً إنه صلّح شي لحاله.</p>
+    <p class="muted">تذاكر صيانة — لسند (الدعم). زبون عنده مشكلة بالموقع أو الكتاب ما وصله — التذكرة بتوصل لسند، هو بيفحص حساب الزبون وبيصلّحها، وبس تتصلّح اضغط «✅ تم الإصلاح» عشان البوت يبلّغ الزبون. البوت ما بيدّعي أبداً إنه صلّح شي لحاله.</p>
     <div id="maintBox"><p class="muted">عم بجيب تذاكر الصيانة…</p></div>
     <div class="row" style="margin-top:8px">
       <button class="btn-ghost" onclick="loadMaintenance()">🔄 تحديث الصيانة</button>
@@ -310,6 +310,17 @@ function fmtUptime(sec) {
   if (sec < 60) return sec + ' ثانية';
   if (sec < 3600) return Math.floor(sec / 60) + ' دقيقة';
   return Math.floor(sec / 3600) + ' ساعة و ' + Math.floor((sec % 3600) / 60) + ' دقيقة';
+}
+
+// شفرة الطلب (v1.5.4) — نفس شكل السيرفر ZR-XXXXXX (6 أحرف كروكفورد
+// بدون حروف ملتبسة). للعرض بس: بتعبّي حقل «الشفرة» مسبقاً للطلبات
+// القديمة اللي ما إلها شفرة محفوظة؛ السيرفر بيتحقق من أي كود بيوصله
+// وبيولّد واحد إذا الحقل فاضي.
+const ORDER_CODE_CHARS = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
+function genOrderCode() {
+  let code = 'ZR-';
+  for (let i = 0; i < 6; i++) code += ORDER_CODE_CHARS[Math.floor(Math.random() * ORDER_CODE_CHARS.length)];
+  return code;
 }
 
 // ── الحالة ──
@@ -488,7 +499,7 @@ async function markContacted(id, btn) {
 }
 
 // ── الطلبات (v1.4.0) ──
-const PURCHASE_STATUS_LABEL = { awaiting_transfer: '⏳ بانتظار التحويل', awaiting_receipt: '📷 بانتظار صورة الوصل', awaiting_confirm: '🟡 بانتظار تأكيدك للدفع', awaiting_code: '🔑 بانتظار شفرة الزبون', done: '✅ مكتمل', cancelled: '❌ ملغي' };
+const PURCHASE_STATUS_LABEL = { awaiting_transfer: '⏳ بانتظار التحويل', awaiting_receipt: '📷 بانتظار صورة الوصل', awaiting_confirm: '🟡 بانتظار تأكيدك للدفع', awaiting_code: '🟡 بانتظار الإتمام — طلب قديم', done: '✅ مكتمل', cancelled: '❌ ملغي' };
 const PAY_METHOD_LABEL = { jawwal: 'جوال باي', palpay: 'محفظة بال بي', bank: 'بنك فلسطين' };
 async function loadPurchases() {
   try {
@@ -501,12 +512,13 @@ async function loadPurchases() {
       return;
     }
     box.innerHTML = list.map(p => {
-      const needsConfirm = p.status === 'awaiting_confirm';
+      const needsConfirm = p.status === 'awaiting_confirm' || p.status === 'awaiting_code';
       return '<div class="receipt">' +
         '<b>' + esc(p.book_title || 'كتاب') + '</b> — •••• ' + esc(p.sender_mask || '????') + '<br>' +
         '<span>💳 طريقة الدفع: ' + esc(PAY_METHOD_LABEL[p.method] || p.method || '—') + (p.bank_needed ? ' — ⚠️ <b>أحمد بيبعت رقم حساب بنك فلسطين للزبون بنفسه</b>' : '') + '</span><br>' +
         '<span>الحالة: ' + esc(PURCHASE_STATUS_LABEL[p.status] || p.status || '—') + '</span><br>' +
-        (p.site_code ? '<span>🔑 شفرة الموقع: <b dir="ltr">' + esc(p.site_code) + '</b> — الحساب مربوط ✅</span><br>' : '') +
+        '<label class="small" style="font-weight:700">الشفرة</label>' +
+        '<input type="text" dir="ltr" style="text-align:left" id="code-purchase-' + p.id + '" value="' + esc(p.site_code || genOrderCode()) + '" spellcheck="false">' +
         '<span class="small">' + esc(fmtTime(p.created_at)) + '</span>' +
         '<div class="row" style="margin-top:8px">' +
         (needsConfirm ? '<button class="btn-green" onclick="confirmPurchase(' + p.id + ', this)">✅ تأكيد الدفع</button>' : '') +
@@ -523,7 +535,13 @@ async function confirmPurchase(id, btn) {
     hideErr();
     btn.disabled = true;
     btn.textContent = '⏳ جاري التأكيد…';
-    await api('/purchases/' + id + '/confirm', { method: 'POST' });
+    const codeEl = document.getElementById('code-purchase-' + id);
+    const code = codeEl ? codeEl.value.trim() : '';
+    await api('/purchases/' + id + '/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
     loadPurchases();
   } catch (e) {
     btn.disabled = false;
@@ -550,7 +568,8 @@ async function loadBookRequests() {
       return '<div class="receipt">' +
         '<b>📖 ' + esc(r.book_title || 'كتاب') + '</b> — •••• ' + esc(r.sender_mask || '????') + '<br>' +
         '<span>👤 الاسم: ' + esc(r.name || '—') + '</span><br>' +
-        '<span>🔑 شفرة الموقع: <b dir="ltr">' + esc(r.site_code || '—') + '</b></span><br>' +
+        '<label class="small" style="font-weight:700">الشفرة</label>' +
+        '<input type="text" dir="ltr" style="text-align:left" id="code-bookreq-' + r.id + '" value="' + esc(r.site_code || genOrderCode()) + '" spellcheck="false">' +
         '<span>الحالة: ' + esc(BOOKREQ_STATUS_LABEL[r.status] || r.status || '—') + '</span><br>' +
         '<span class="small">' + esc(fmtTime(r.created_at)) + '</span>' +
         '<div class="row" style="margin-top:8px">' +
@@ -569,7 +588,13 @@ async function confirmBookRequest(id, btn) {
     hideErr();
     btn.disabled = true;
     btn.textContent = '⏳ جاري التأكيد…';
-    await api('/book-requests/' + id + '/confirm', { method: 'POST' });
+    const codeEl = document.getElementById('code-bookreq-' + id);
+    const code = codeEl ? codeEl.value.trim() : '';
+    await api('/book-requests/' + id + '/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
     loadBookRequests();
   } catch (e) {
     btn.disabled = false;
@@ -603,7 +628,7 @@ async function loadMaintenance() {
     box.innerHTML = list.map(t => {
       const isNew = t.status === 'new';
       return '<div class="receipt">' +
-        '<b>•••• ' + esc(t.sender_mask || '????') + '</b> <span class="pill warn">لسند</span> — 🔑 شفرة: <b dir="ltr">' + esc(t.code || '—') + '</b><br>' +
+        '<b>•••• ' + esc(t.sender_mask || '????') + '</b> <span class="pill warn">لسند</span><br>' +
         '<span>المشكلة: ' + esc(t.problem || '—') + '</span><br>' +
         '<span class="small">' + esc(fmtTime(t.created_at)) + ' — ' + (isNew ? '🆕 جديدة — لسا ما تم الإصلاح' : '✅ تم الإصلاح') + '</span>' +
         '<div class="row" style="margin-top:8px">' +
