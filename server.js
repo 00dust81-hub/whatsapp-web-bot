@@ -270,6 +270,30 @@ const SUPABASE_KEY = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
 const SUPABASE_KEY_MODE = SUPABASE_SERVICE_ROLE_KEY ? 'service' : (SUPABASE_ANON_KEY ? 'anon' : 'none');
 // أي مفتاح قاعد بينبعت لـ Supabase — 'service' | 'anon' | 'none' (للاختبارات).
 function supabaseKeyMode() { return SUPABASE_KEY_MODE; }
+
+// ── قفل لوحة التحكم (C1 — تدقيق 2026-12-01) ─────────────────────────
+// رمز اللوحة PANEL_TOKEN: سرّ منفصل تماماً عن hash مدير المتجر (الـ hash
+// هو أصلاً اعتماد Supabase للمدير — ما بينعاد استخدامه هون أبداً).
+// القيمة بتيجي من Render env بس، وما بتنكتب أبداً بهاد الملف ولا بأي ملف.
+// بتتنقري عند كل طلب (مش عند الإقلاع) عشان الاختبارات تقدر تغيّرها.
+// إذا PANEL_TOKEN مش مضبوط، المسارات المقفولة بترد 503 (مقفول) —
+// أبداً مش مفتوح: نشر بدون رمز ما بيفتح البوت للكل بصمت.
+function getPanelToken() { return (process.env.PANEL_TOKEN || '').trim(); }
+function panelAuthConfigured() { return getPanelToken().length > 0; }
+function warnPanelAuthConfig() {
+  if (!panelAuthConfigured()) {
+    console.log('WARNING: PANEL_TOKEN is NOT set — panel routes will answer 503 until it is set in Render env. Set PANEL_TOKEN to a random secret (e.g. crypto.randomBytes(32).toString("hex")) in Render → Environment.');
+  } else {
+    console.log('[panel] PANEL_TOKEN is set — panel routes require Bearer auth.');
+  }
+}
+// مقارنة ثابتة الزمن: نهاش الطرفين بـ SHA-256 أولاً (طول ثابت 32 بايت)
+// وبعدين timingSafeEqual — هيك ما بيتسرب لا القيمة ولا طولها.
+function safeTokenEqual(provided, expected) {
+  const a = crypto.createHash('sha256').update(String(provided)).digest();
+  const b = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 // تحذير التشغيل: بيتنادى مرة وحدة عند الإقلاع (وبيتصدّر للاختبارات).
 function warnSupabaseKeyConfig() {
   if (!SUPABASE_URL || !SUPABASE_KEY) {
@@ -289,14 +313,191 @@ const CODE_TTL_SECONDS = 600; // 10 minutes — matches the SQL expiry
 const CODE_TEXT = (code) =>
   `رمز الدخول إلى متجر د. صلاح زعرب هو ${code}. صالح لمدة 10 دقائق. لا تشاركه مع أحد.`;
 
-// ── CORS: the store (GitHub Pages / Netlify) calls this from the browser ─
+// ── CORS: بس أصل المتجر (GitHub Pages) + localhost للاختبارات ──────
+// قبل القفل كان أي Origin بينعكس (Access-Control-Allow-Origin: <الطالب>)
+// — أي موقع كان بيقدر ينادي الـ API من متصفح الزائر. هلأ: الأصل غير
+// المسموح ما بياخد ترويسة سماح، فالمتصفح بيحجب الرد. طلبات غير المتصفح
+// (curl، السيرفر نفسه) ما بتتأثر بـ CORS — القفل عليها من الـ auth تحت.
+const PANEL_ALLOWED_ORIGINS = ['https://00dust81-hub.github.io'];
+function isAllowedOrigin(origin) {
+  if (!origin) return false;
+  if (PANEL_ALLOWED_ORIGINS.includes(origin)) return true;
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
 app.use((req, res, next) => {
-  const origin = req.headers.origin || '*';
-  res.setHeader('Access-Control-Allow-Origin', origin);
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
+});
+
+// ── قفل اللوحة (C1): Bearer قبل كل المسارات إلا المفتوحة عمداً ───────
+// المفتوح عمداً بس:
+// • /health (الـ keep-alive + فحص Render الصحي) و /status (حالة عامة بدون أسرار).
+// • /verify-code (صفحة دخول المتجر #/phone-login بتناديه من متصفح الزبون
+//   بدون رمز — والكود نفسه (6 أرقام) هو المصادقة).
+// • /send-code — مفتوح عمداً: دخول الهاتف من المتجر (#/phone-login،
+//   «أرسل لي الكود واتساب») بيناديه من متصفح الزبون بدون رمز؛ قفله
+//   بيكسر دخول الهاتف كاملاً. الإساءة منه محدودة: حرق حصة الأكواد بس،
+//   ومقيدة أصلاً بـ 3 أكواد/ساعة لكل رقم (RPC request_phone_code)،
+//   والكود نفسه بلا قيمة بدون رقم الهاتف صاحبه.
+// • /panel-login — مفتوح بالضرورة: هو اللي بيصدر رمز الجلسة بعد التحقق
+//   من حساب المدير؛ ومحدود المحاولات (5 محاولات فاشلة / 15 دقيقة لكل
+//   اسم دخول) عشان ما ينفع للتخمين.
+// كل شي تاني — بما فيه /qr و /qr.png و /pair (تسليم الجلسة — الأولوية
+// القصوى) و /config و /pause و /stop وكل قراءات اللوحة — بيحتاج
+// Authorization: Bearer <PANEL_TOKEN> أو رمز جلسة صادر صالح.
+const PANEL_PUBLIC_PATHS = new Set(['/health', '/status', '/verify-code', '/send-code', '/panel-login']);
+function requirePanelAuth(req, res, next) {
+  if (req.method === 'OPTIONS') return next();
+  if (PANEL_PUBLIC_PATHS.has(req.path)) return next();
+  if (!panelAuthConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'panel_auth_not_configured', error: 'رمز اللوحة مش مضبوط على السيرفر بعد — بلّغ صاحب المتجر.' });
+  }
+  const header = req.headers.authorization || '';
+  const match = /^Bearer\s+(.+)$/.exec(header);
+  if (match && safeTokenEqual(match[1], getPanelToken())) return next();
+  if (match && isValidIssuedPanelToken(match[1])) return next();
+  return res.status(401).json({ ok: false, reason: 'unauthorized', error: 'غير مصرّح — لازم رمز لوحة صحيح.' });
+}
+app.use(requirePanelAuth);
+
+// ── إصدار رمز جلسة للوحة (C1 — دخول بحساب المدير بدل لصق الرمز) ──────
+// POST /panel-login {loginId, password} — عام بالضرورة (هو اللي بيصدر
+// الرمز). السيرفر بيهاش كلمة المرور (SHA-256) وبيتحقق منها عبر RPC
+// admin_login المركزي — نفس حساب مدير المتجر، بنفس التطبيع — بمفتاح
+// الخدمة. كلمة المرور ما بتنحفظ ولا بتنطبع ولا بترجع أبداً. عند النجاح
+// بيصدر رمز جلسة عشوائي صالح 24 ساعة، وبيخزن هاشه بس (SHA-256) —
+// الرمز نفسه ما بينحفظ بأي مكان.
+// التخزين: صف bot_settings id=2 (عمود replies بيحمل {panel_tokens:
+// [{hash, exp}]}) — صف منفصل عن إعدادات البوت (id=1) فما بيأثر على
+// الردود ولا على loadSettings؛ بيتحمّل عند الإقلاع وكل 60 ثانية مع
+// الإعدادات، فإعادة تشغيل السيرفر ما بتلغي الجلسات. لو فشل الحفظ بضل
+// الرمز شغال بالذاكرة لحد إعادة التشغيل (بديل موثّق، مش صامت).
+// ملاحظة: هاشات الرموز بتتقرا عبر anon REST لحد ما ينشغل ملف جداول
+// البوت (supabase-bot-server.sql) اللي بيسحب سياسات anon عن جداول
+// البوت — والهاش بلا قيمة بدون الرمز نفسه (SHA-256 ما بينعكس).
+// حد المحاولات: 5 محاولات فاشلة / 15 دقيقة لكل اسم دخول (بالذاكرة —
+// السيرفر نسخة وحدة على Render)؛ النجاح بيصفّر العداد.
+function normalizePanelLoginId(value) {
+  return String(value || '').trim().toLowerCase().split('@')[0].replace(/[^a-z0-9_]/g, '').slice(0, 30);
+}
+let panelSessionTtlMs = 24 * 3600 * 1000; // 24 ساعة
+function setPanelTokenTtlMs(ms) {
+  panelSessionTtlMs = Number(ms) > 0 ? Number(ms) : 24 * 3600 * 1000;
+}
+const issuedPanelTokens = new Map(); // sha256(token) → exp (ms)
+function pruneIssuedPanelTokens(now) {
+  for (const [hash, exp] of issuedPanelTokens) {
+    if (exp <= now) issuedPanelTokens.delete(hash);
+  }
+}
+function clearIssuedPanelTokens() { issuedPanelTokens.clear(); } // للاختبارات فقط
+function isValidIssuedPanelToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  const exp = issuedPanelTokens.get(sha256Hex(token));
+  if (!exp) return false;
+  if (exp <= Date.now()) { issuedPanelTokens.delete(sha256Hex(token)); return false; }
+  return true;
+}
+async function savePanelTokens() {
+  if (!sbConfigured()) return false;
+  pruneIssuedPanelTokens(Date.now());
+  const list = [...issuedPanelTokens.entries()].map(([hash, exp]) => ({ hash, exp }));
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bot_settings?on_conflict=id`, {
+      method: 'POST',
+      headers: sbHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+      body: JSON.stringify([{ id: 2, replies: { panel_tokens: list }, updated_at: new Date().toISOString() }]),
+    });
+    if (!res.ok) { console.error('[panel] session token save failed:', res.status); return false; }
+    return true;
+  } catch (err) {
+    console.error('[panel] session token save failed:', err && err.message);
+    return false;
+  }
+}
+async function loadPanelTokens() {
+  if (!sbConfigured()) return { ok: false, reason: 'service_not_configured' };
+  let res;
+  try {
+    res = await fetch(`${SUPABASE_URL}/rest/v1/bot_settings?id=eq.2&select=replies`, { headers: sbHeaders() });
+  } catch {
+    return { ok: false, reason: 'db_unreachable' };
+  }
+  if (!res.ok) return { ok: false, reason: 'db_error' };
+  let rows = null;
+  try { rows = await res.json(); } catch { rows = null; }
+  const row = Array.isArray(rows) ? rows[0] : null;
+  const list = row && row.replies && Array.isArray(row.replies.panel_tokens) ? row.replies.panel_tokens : [];
+  const now = Date.now();
+  let count = 0;
+  for (const t of list) {
+    if (t && typeof t.hash === 'string' && Number.isFinite(t.exp) && t.exp > now) {
+      issuedPanelTokens.set(t.hash, t.exp);
+      count++;
+    }
+  }
+  pruneIssuedPanelTokens(now);
+  return { ok: true, count };
+}
+async function storeIssuedPanelToken(token) {
+  const hash = sha256Hex(token);
+  issuedPanelTokens.set(hash, Date.now() + panelSessionTtlMs);
+  const saved = await savePanelTokens();
+  if (!saved) console.log('[panel] session token kept in memory only (DB save failed) — it will not survive a restart.');
+  return hash;
+}
+const PANEL_LOGIN_MAX_FAILS = 5;
+const PANEL_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const panelLoginAttempts = new Map(); // loginId → { fails, firstAt }
+function panelLoginRateLimited(loginId) {
+  const a = panelLoginAttempts.get(loginId);
+  if (!a) return false;
+  if (Date.now() - a.firstAt > PANEL_LOGIN_WINDOW_MS) { panelLoginAttempts.delete(loginId); return false; }
+  return a.fails >= PANEL_LOGIN_MAX_FAILS;
+}
+function recordPanelLoginFailure(loginId) {
+  const now = Date.now();
+  const a = panelLoginAttempts.get(loginId);
+  if (!a || now - a.firstAt > PANEL_LOGIN_WINDOW_MS) panelLoginAttempts.set(loginId, { fails: 1, firstAt: now });
+  else a.fails += 1;
+}
+function clearPanelLoginFailures(loginId) { panelLoginAttempts.delete(loginId); }
+function clearAllPanelLoginAttempts() { panelLoginAttempts.clear(); } // للاختبارات فقط
+
+// POST /panel-login { loginId, password } — دخول اللوحة بحساب مدير المتجر.
+// النجاح: { ok:true, token, expiresInSeconds } — رمز جلسة 24 ساعة.
+// الفشل: 401 برسالة عامة وحدة (نفسها لاسم دخول مش موجود أو كلمة مرور
+// غلط — عشان ما يتسرب مين موجود)؛ 429 بعد 5 محاولات فاشلة / 15 دقيقة.
+app.post('/panel-login', async (req, res) => {
+  const loginId = normalizePanelLoginId(req.body && req.body.loginId);
+  const password = String((req.body && req.body.password) || '');
+  if (!loginId || !password) {
+    return res.status(400).json({ ok: false, reason: 'invalid', error: 'اكتب اسم الدخول وكلمة المرور.' });
+  }
+  if (panelLoginRateLimited(loginId)) {
+    return res.status(429).json({ ok: false, reason: 'rate_limited', error: 'محاولات دخول كثيرة — انتظر ربع ساعة ثم أعد المحاولة.' });
+  }
+  let result;
+  try {
+    result = await supabaseRpc('admin_login', { p_login_id: loginId, p_password_hash: sha256Hex(password) });
+  } catch (err) {
+    return sendError(res, err);
+  }
+  if (result !== 'ok') {
+    recordPanelLoginFailure(loginId);
+    return res.status(401).json({ ok: false, reason: 'unauthorized', error: 'بيانات الدخول غير صحيحة.' });
+  }
+  clearPanelLoginFailures(loginId);
+  const token = crypto.randomBytes(32).toString('hex');
+  await storeIssuedPanelToken(token);
+  return res.json({ ok: true, token, expiresInSeconds: Math.floor(panelSessionTtlMs / 1000) });
 });
 
 // ══════════════════════════════════════════════════════════════════════
@@ -1753,13 +1954,16 @@ function setWhatsAppSender(fn) {
   waSenderOverride = fn;
 }
 function getConnectionState() {
+  // الشكل العام الآمن: كود الربط (pairingCode) سرّ لتسليم الجلسة — ما
+  // بيظهر أبداً بأي رد عام. /health و /status مفتوحان بدون رمز، ولو
+  // ضل الكود هون كان أي حدا بيقدر يقراه من /status ويربط الجلسة
+  // لتلفونه (نفس ثغرة /pair). الكود بيتاخد بس من /pair المقفول
+  // (بيرجعه صراحة) ومن صفحة /qr المقفولة (بتقرا lastPairingCode مباشرة).
   return {
     state: connectionState,
     connected: connectionState === 'open',
     hasQr: fs.existsSync(QR_FILE) && connectionState !== 'open',
     qrAt: lastQrAt,
-    pairingCode: lastPairingCode,
-    pairingCodeAt: lastPairingCodeAt,
     mode: MOCK ? 'mock' : 'live',
     uptimeSec: Math.floor(process.uptime()),
   };
@@ -2233,7 +2437,7 @@ app.get('/qr', (_req, res) => {
   } else {
     body = `<h2>⏳ عم بجهّز كود الـ QR…</h2><p>استنى كم ثانية، الصفحة بتتحدث لوحدها.</p>`;
   }
-  if (!s.connected) body += pairSection(s);
+  if (!s.connected) body += pairSection({ pairingCode: lastPairingCode });
   res.send(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="8"><title>ربط بوت المتجر — واتساب</title></head><body style="font-family:system-ui,sans-serif;max-width:480px;margin:40px auto;padding:0 16px;text-align:center"><h1>🤖 بوت متجر د. صلاح زعرب</h1>${body}<p style="color:#666;font-size:14px">الحالة: ${s.state} — <a href="/status">/status</a> · <a href="/health">/health</a></p></body></html>`);
 });
 
@@ -2772,6 +2976,7 @@ if (require.main === module) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`whatsapp-web-bot listening on ${PORT} (mode: ${MOCK ? 'MOCK — nothing is sent on WhatsApp' : 'live'})`);
     warnSupabaseKeyConfig();
+    warnPanelAuthConfig();
     console.log('Open /qr to pair WhatsApp (scan the code from the store phone).');
   });
   // (v1.2.0) إعدادات لوحة التحكم: قراءة أولية + تحديث كل 60 ثانية.
@@ -2779,7 +2984,11 @@ if (require.main === module) {
     if (r.ok) console.log('[panel] settings loaded (paused:', paused + ')');
     else if (r.reason !== 'service_not_configured') console.log('[panel] settings load failed:', r.reason, '— using file replies.');
   });
-  setInterval(() => { loadSettings().catch(() => {}); }, 60000);
+  // (C1) رموز جلسات اللوحة: قراءة أولية + تحديث كل 60 ثانية مع الإعدادات.
+  loadPanelTokens().then((r) => {
+    if (r.ok && r.count) console.log('[panel] session tokens loaded:', r.count);
+  });
+  setInterval(() => { loadSettings().catch(() => {}); loadPanelTokens().catch(() => {}); }, 60000);
   startWhatsApp().catch((err) => console.error('[wa] failed to start:', err && err.message));
   process.on('SIGTERM', () => { stopping = true; process.exit(0); });
   process.on('SIGINT', () => { stopping = true; process.exit(0); });
@@ -2787,6 +2996,20 @@ if (require.main === module) {
 
 module.exports = {
   app,
+  // قفل اللوحة (C1 — تدقيق 2026-12-01)
+  getPanelToken,
+  panelAuthConfigured,
+  warnPanelAuthConfig,
+  isAllowedOrigin,
+  // دخول اللوحة بحساب المدير — رمز جلسة صادر (C1)
+  normalizePanelLoginId,
+  setPanelTokenTtlMs,
+  isValidIssuedPanelToken,
+  loadPanelTokens,
+  savePanelTokens,
+  clearIssuedPanelTokens,
+  clearPanelLoginFailures,
+  clearAllPanelLoginAttempts,
   // Supabase: أي مفتاح بينبعت (service أولاً — للاختبارات)
   supabaseRpc,
   sbHeaders,
