@@ -137,6 +137,8 @@ function derive(r) {
     purchaseCodeSaved: enFill(en.purchase_code_saved),
     purchaseCancelled: enFill(en.purchase_cancelled),
     codeInvalid: enFill(en.code_invalid),
+    codeNoCodeHelp: enFill(en.code_no_code_help),
+    purchaseCodeSkipped: enFill(en.purchase_code_skipped),
     maintAskCode: enFill(en.maint_ask_code),
     maintSaved: enFill(en.maint_saved),
     maintFixed: enFill(en.maint_fixed),
@@ -551,6 +553,8 @@ function stringsFor(lang) {
     purchaseCodeSaved: fill(D.replies.replies.purchase_code_saved || ''),
     purchaseCancelled: fill(D.replies.replies.purchase_cancelled || ''),
     codeInvalid: fill(D.replies.replies.code_invalid || ''),
+    codeNoCodeHelp: fill(D.replies.replies.code_no_code_help || ''),
+    purchaseCodeSkipped: fill(D.replies.replies.purchase_code_skipped || ''),
     maintAskCode: fill(D.replies.replies.maint_ask_code || ''),
     maintSaved: fill(D.replies.replies.maint_saved || ''),
     maintFixed: fill(D.replies.replies.maint_fixed || ''),
@@ -753,6 +757,20 @@ function stuckReply(S, lang) {
 function parseSiteCode(text) {
   const digits = String(text || '').replace(/\D/g, '');
   return digits.length === 10 ? digits : null;
+}
+
+// (v1.5.3) مخرج من حلقة الشفرة — الزبون اللي ما فتح المتجر ما عنده
+// شفرة أصلاً (بتتولد عند أول فتح للمتجر بس)، فـ«الشفرة غير صحيحة»
+// كانت بتتكرر عليه للأبد. `text` هون منظَّم (normalize: أ→ا، ة→ه،
+// ى→ي) فلازم الأنماط تكون بالشكل المنظَّم.
+// isNoCodeReply = الزبون بيقول ما عنده شفرة (وبدو يعرف وين يلاقيها).
+function isNoCodeReply(text) {
+  return /(لا يوجد|لا توجد|مافي|ما في|ما عندي|مش عندي|ما عنديش|ما بعرف|مش عارف|ما لقيت|مش لاقي|لا املك) (الشفره|شفره|شفرتي|الكود|كود)|وين (الشفره|الكود|بلاقي الشفره|بلاقي الكود)|كيف (اجيب|بلاقي) (الشفره|الكود)|بلاقي (الشفره|الكود)|no code|don'?t have (a |the )?code|i have no code|haven'?t got (a |the )?code|don'?t know (the |my )?code|where('?s| is) (my )?code|how (do i|can i) get (the |my )?code/.test(String(text || ''));
+}
+
+// isContinueWithoutCode = الزبون بده يكمّل طلبه بدون شفرة.
+function isContinueWithoutCode(text) {
+  return /(^| )(كمل|بدون شفره|بدون كود|بدون)( |$)|continue without code|without code|(^| )continue( |$)|skip( the)? code/.test(String(text || ''));
 }
 
 const PAY_METHOD_LABELS = { jawwal: 'جوال باي', palpay: 'محفظة بال بي', bank: 'بنك فلسطين' };
@@ -1090,14 +1108,23 @@ async function buildReplyInner(rawText, sender, store, session) {
       return S.purchaseWaitingConfirm;
     }
     // آخر خطوة: الشفرة من الموقع (10 أرقام)
+    // (v1.5.3) مخرج من حلقة الشفرة: «ما عندي شفرة» → رسالة مساعدة
+    // فيها رابط صفحة «شفرتي»؛ «كمّل بدون شفرة» → الطلب بيكمل بلا
+    // شفرة (site_code NULL — العمود بيقبل NULL — وهاد هو الإشارة
+    // لأحمد باللوحة إن الشفرة ناقصة، ورقم الواتساب المموّه هو المعرّف؛
+    // جدول bot_purchases ما فيه عمود ملاحظات).
     if (session.state === 'awaiting_purchase_code') {
-      const code = parseSiteCode(rawText);
-      if (!code) return S.codeInvalid;
+      if (isNoCodeReply(text)) return S.codeNoCodeHelp;
+      const skipCode = isContinueWithoutCode(text);
+      const code = skipCode ? null : parseSiteCode(rawText);
+      if (!code && !skipCode) return S.codeInvalid;
       const title = p.bookTitle || '';
       session.state = 'idle';
       session.purchase = null;
       if (isRealSender && p.id) await updatePurchase(p.id, { status: 'done', site_code: code });
-      return fill(S.purchaseCodeSaved).replaceAll('{title}', title);
+      return skipCode
+        ? fill(S.purchaseCodeSkipped).replaceAll('{title}', title)
+        : fill(S.purchaseCodeSaved).replaceAll('{title}', title);
     }
   }
 
@@ -1134,8 +1161,14 @@ async function buildReplyInner(rawText, sender, store, session) {
       session.state = 'awaiting_bookreq_code';
       return S.bookreqAskCode;
     } else if (session.state === 'awaiting_bookreq_code') {
-      const code = parseSiteCode(rawText);
-      if (!code) return S.codeInvalid;
+      // (v1.5.3) مخرج من حلقة الشفرة: «ما عندي شفرة» → مساعدة؛
+      // «كمّل بدون شفرة» → الطلب بيكمل بلا شفرة (site_code = '' لأن
+      // العمود NOT NULL بجدول bot_book_requests — السلسلة الفارغة
+      // هي البديل الآمن بدل NULL).
+      if (isNoCodeReply(text)) return S.codeNoCodeHelp;
+      const skipCode = isContinueWithoutCode(text);
+      const code = skipCode ? '' : parseSiteCode(rawText);
+      if (!code && !skipCode) return S.codeInvalid;
       const req = { ...(session.bookreq || {}), name: (session.bookreq || {}).name || '', siteCode: code };
       session.state = 'awaiting_bookreq_deposit';
       if (isRealSender) {
@@ -1173,8 +1206,14 @@ async function buildReplyInner(rawText, sender, store, session) {
       session.maintenance = null;
       return S.handover;
     } else {
-      const code = parseSiteCode(rawText);
-      if (!code) return S.codeInvalid;
+      // (v1.5.3) مخرج من حلقة الشفرة: «ما عندي شفرة» → مساعدة؛
+      // «كمّل بدون شفرة» → التذكرة بتنحفظ بلا شفرة (code = '' لأن
+      // العمود NOT NULL بجدول bot_maintenance — السلسلة الفارغة
+      // هي البديل الآمن بدل NULL).
+      if (isNoCodeReply(text)) return S.codeNoCodeHelp;
+      const skipCode = isContinueWithoutCode(text);
+      const code = skipCode ? '' : parseSiteCode(rawText);
+      if (!code && !skipCode) return S.codeInvalid;
       const mnt = session.maintenance || {};
       session.state = 'idle';
       session.maintenance = null;
@@ -3058,6 +3097,8 @@ module.exports = {
   findJidByMask,
   // الشراء الموجَّه والصيانة (v1.4.0)
   parseSiteCode,
+  isNoCodeReply,
+  isContinueWithoutCode,
   handlePurchaseReceipt,
   savePurchase,
   updatePurchase,

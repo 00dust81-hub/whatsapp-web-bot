@@ -24,6 +24,8 @@ const {
   CODE_TEXT, requestPairingCode, setPairingCodeRequester, generatePairingCode,
   APPROVAL_TEXT, approveByMask, findJidByMask,
   parseSiteCode,
+  isNoCodeReply,
+  isContinueWithoutCode,
   // v1.5.0
   analyzeReceiptImage, setMediaDownloader, setTakeoverDelayMs, fireTakeover,
   discoverLine, extractBookRequestTitle, takeExtraReply,
@@ -1882,6 +1884,136 @@ async function check(name, fn) {
     r = await buildReply('بطلت', jid);
     assert.ok(r.includes('ألغيت طلب الكتاب'), `الرد: ${r}`);
     assert.strictEqual(fakeBookRequests.length, 0, 'طلب ملغي ما لازم ينحفظ');
+  });
+
+  // ══════════════════════════════════════════════════════════════════
+  // v1.5.3 — مخرج من حلقة الشفرة: «ما عندي شفرة» / «كمّل بدون شفرة»
+  // ══════════════════════════════════════════════════════════════════
+  await check('v1.5.3: isNoCodeReply / isContinueWithoutCode — كل العبارات المذكورة + ما يلقطوا عشوائي', async () => {
+    // «لا شفرة» — عربي بكل الصيغ المذكورة (normalize بيحوّل ة→ه)
+    for (const p of ['لا يوجد شفرة', 'لا يوجد شفره', 'ما عندي شفرة', 'ما بعرف الشفرة', 'ما لقيت الشفرة', 'مش لاقي الشفرة', 'لا يوجد كود', 'ما عندي كود', 'ما في شفرة', 'مافي شفرة', 'وين الشفرة', 'كيف أجيب الشفرة']) {
+      assert.ok(isNoCodeReply(normalize(p)), `«${p}» لازم تتحسب «ما عندي شفرة»`);
+    }
+    // «لا شفرة» — إنجليزي
+    for (const p of ['no code', 'no code yet', "i don't have the code", "don't have a code", 'i have no code', 'where is my code']) {
+      assert.ok(isNoCodeReply(normalize(p)), `«${p}» لازم تتحسب «ما عندي شفرة»`);
+    }
+    // «كمّل بدون شفرة» — عربي وإنجليزي
+    for (const p of ['كمّل بدون شفرة', 'كمل بدون شفرة', 'بدون شفرة', 'كمّل', 'كمل بدون', 'continue without code', 'without code', 'continue', 'skip the code']) {
+      assert.ok(isContinueWithoutCode(normalize(p)), `«${p}» لازم تتحسب «كمّل بدون شفرة»`);
+    }
+    // ما يلقطوا عشوائي — ولا شفرة صحيحة ولا «كمّل» بتتحسب «ما عندي»
+    assert.strictEqual(isNoCodeReply(normalize('1234567890')), false);
+    assert.strictEqual(isNoCodeReply(normalize('كمّل بدون شفرة')), false, '«كمّل» مش «ما عندي»');
+    assert.strictEqual(isNoCodeReply(normalize('مرحبا')), false);
+    assert.strictEqual(isContinueWithoutCode(normalize('1234567890')), false);
+    assert.strictEqual(isContinueWithoutCode(normalize('لا يوجد شفرة')), false, '«ما عندي» مش «كمّل»');
+    assert.strictEqual(isContinueWithoutCode(normalize('مرحبا')), false);
+  });
+
+  await check('v1.5.3: نصوص الشفرة بـ replies.json بتذكر المخرج + رسالة المساعدة فيها رابط #/code', async () => {
+    for (const k of ['purchase_ask_code', 'bookreq_ask_code', 'maint_ask_code', 'code_invalid']) {
+      assert.ok(REPLIES.replies[k].includes('ما عندي شفرة'), `${k} لازم يذكر المخرج`);
+    }
+    assert.ok(REPLIES.en.code_invalid.includes('no code'), 'code_invalid الإنجليزي لازم يذكر المخرج');
+    assert.ok(REPLIES.replies.code_no_code_help.includes('{store_url}#/code'), 'رسالة المساعدة لازم فيها رابط صفحة شفرتي');
+    assert.ok(REPLIES.replies.code_no_code_help.includes('انسخها'), 'رسالة المساعدة لازم فيها سطر التعليمات');
+    assert.ok(REPLIES.replies.code_no_code_help.includes('كمّل بدون شفرة'), 'رسالة المساعدة لازم تعرض «كمّل بدون شفرة»');
+    assert.ok(REPLIES.en.code_no_code_help.includes('{store_url}#/code'), 'رسالة المساعدة الإنجليزية لازم فيها الرابط');
+    assert.ok(REPLIES.replies.purchase_code_skipped.includes('{title}'), 'رد إكمال الشراء بدون شفرة لازم يذكر الكتاب');
+  });
+
+  await check('v1.5.3: شراء — «لا يوجد شفرة» → مساعدة فيها الرابط، و«كمّل بدون شفرة» → done مع site_code = null', async () => {
+    fakePurchases.length = 0;
+    const jid = '970599123457@s.whatsapp.net';
+    sent.length = 0;
+    await buildReply('بدي اشتري', jid);
+    await buildReply('3', jid);
+    await buildReply('1', jid);
+    await buildReply('تم التحويل', jid);
+    await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { imageMessage: {} } });
+    assert.strictEqual(fakePurchases[0].status, 'awaiting_confirm');
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const listBody = await (await botFetch(`${base}/purchases`)).json();
+      const okRes = await botFetch(`${base}/purchases/${listBody.purchases[0].id}/confirm`, { method: 'POST' });
+      assert.strictEqual(okRes.status, 200);
+      assert.strictEqual(fakePurchases[0].status, 'awaiting_code');
+      // «لا يوجد شفرة» → رسالة مساعدة، والحالة ما بتتغير
+      const help = await buildReply('لا يوجد شفرة', jid);
+      assert.ok(help.includes('https://00dust81-hub.github.io/#/code'), `المساعدة لازم فيها رابط صفحة شفرتي: ${help}`);
+      assert.ok(help.includes('شفرتك بتظهر كبيرة'), `المساعدة لازم فيها سطر التعليمات: ${help}`);
+      assert.ok(help.includes('كمّل بدون شفرة'), `المساعدة لازم تعرض المخرج: ${help}`);
+      assert.strictEqual(fakePurchases[0].status, 'awaiting_code', 'بعد المساعدة لازم يضل بانتظار الشفرة');
+      // مدخل عشوائي → لسا codeInvalid كما قبل
+      const badCode = await buildReply('12345', jid);
+      assert.ok(badCode.includes('عشرة أرقام'), `مدخل عشوائي لازم يرجع codeInvalid: ${badCode}`);
+      assert.strictEqual(fakePurchases[0].status, 'awaiting_code');
+      // «كمّل بدون شفرة» → الطلب بيكمل، site_code = null (العمود بيقبل NULL)
+      const done = await buildReply('كمّل بدون شفرة', jid);
+      assert.ok(done.includes('بدون شفرة'), `الرد: ${done}`);
+      assert.ok(done.includes('ملامح غزة'), `الرد لازم يذكر الكتاب: ${done}`);
+      assert.ok(!done.includes('شفرتك مربوطة'), 'ما لازم يدّعي ربط شفرة مش موجودة');
+      assert.strictEqual(fakePurchases[0].status, 'done');
+      assert.strictEqual(fakePurchases[0].site_code, null, 'الشراء بدون شفرة لازم site_code = null');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.3: طلب كتاب — «ما عندي شفرة» → مساعدة، و«كمل بدون شفرة» → طلب محفوظ بلا شفرة + عربون', async () => {
+    fakeBookRequests.length = 0;
+    const jid = '970599000106@s.whatsapp.net';
+    let r = await buildReply('هل يوجد كتاب السحر الأسود', jid);
+    assert.ok(r.includes('لسا لا يوجد'), `الرد: ${r}`);
+    r = await buildReply('سارة', jid);
+    assert.ok(r.includes('شفرتك'), `الرد: ${r}`);
+    assert.ok(r.includes('ما عندي شفرة'), `سؤال الشفرة لازم يذكر المخرج: ${r}`);
+    // «ما عندي شفرة» → مساعدة فيها الرابط، وما انحفظ شي لسا
+    const help = await buildReply('ما عندي شفرة', jid);
+    assert.ok(help.includes('https://00dust81-hub.github.io/#/code'), `المساعدة لازم فيها الرابط: ${help}`);
+    assert.strictEqual(fakeBookRequests.length, 0, 'بعد المساعدة لازم ما ينحفظ طلب');
+    // مدخل عشوائي → لسا codeInvalid كما قبل
+    r = await buildReply('123', jid);
+    assert.ok(r.includes('عشرة أرقام'), `مدخل عشوائي لازم يرجع codeInvalid: ${r}`);
+    // «كمل بدون شفرة» → الطلب بينحفظ بلا شفرة ('' لأن العمود NOT NULL) + رسالة العربون
+    r = await buildReply('كمل بدون شفرة', jid);
+    assert.ok(r.includes('تم استلام طلبك يرجى الانتظار'), `الرد: ${r}`);
+    const extra = takeExtraReply(jid);
+    assert.ok(extra && extra.includes('نصف المبلغ'), `الرسالة التانية (العربون): ${extra}`);
+    assert.strictEqual(fakeBookRequests.length, 1, 'لازم صف طلب كتاب واحد');
+    assert.strictEqual(fakeBookRequests[0].site_code, '', 'طلب الكتاب بدون شفرة لازم site_code = سلسلة فارغة (العمود NOT NULL)');
+    assert.strictEqual(fakeBookRequests[0].name, 'سارة');
+    assert.strictEqual(fakeBookRequests[0].status, 'pending');
+  });
+
+  await check('v1.5.3: صيانة — «لا يوجد شفرة» → مساعدة، و«كمل بدون شفرة» → تذكرة بلا شفرة (عربي + إنجليزي)', async () => {
+    fakeMaintenance.length = 0;
+    const jid = '970599777889@s.whatsapp.net';
+    let r = await buildReply('عندي مشكلة في الموقع', jid);
+    assert.ok(r.includes('شفرتك'), `الرد: ${r}`);
+    assert.ok(r.includes('ما عندي شفرة'), `سؤال الشفرة لازم يذكر المخرج: ${r}`);
+    const help = await buildReply('لا يوجد شفرة', jid);
+    assert.ok(help.includes('https://00dust81-hub.github.io/#/code'), `المساعدة لازم فيها الرابط: ${help}`);
+    assert.strictEqual(fakeMaintenance.length, 0, 'بعد المساعدة لازم ما تنحفظ تذكرة');
+    r = await buildReply('كمل بدون شفرة', jid);
+    assert.ok(r.includes('وصلت مشكلتك للدعم'), `الرد: ${r}`);
+    assert.strictEqual(fakeMaintenance.length, 1, 'لازم تذكرة واحدة');
+    assert.strictEqual(fakeMaintenance[0].code, '', 'تذكرة الصيانة بدون شفرة لازم code = سلسلة فارغة (العمود NOT NULL)');
+    assert.strictEqual(fakeMaintenance[0].status, 'new');
+    // إنجليزي: نفس المخرج بلغة الزبون
+    const jidEn = '970599777890@s.whatsapp.net';
+    r = await buildReply('عندي مشكلة في الموقع', jidEn);
+    assert.ok(r.includes('شفرتك'), `الرد: ${r}`);
+    const helpEn = await buildReply('no code', jidEn);
+    assert.ok(helpEn.includes('https://00dust81-hub.github.io/#/code'), `المساعدة الإنجليزية لازم فيها الرابط: ${helpEn}`);
+    assert.ok(helpEn.includes('continue without code'), `المساعدة الإنجليزية لازم تعرض المخرج: ${helpEn}`);
+    r = await buildReply('continue without code', jidEn);
+    assert.ok(r.includes('reached support'), `الرد الإنجليزي: ${r}`);
+    assert.strictEqual(fakeMaintenance.length, 2, 'لازم تذكرتين');
+    assert.strictEqual(fakeMaintenance[1].code, '');
   });
 
   await check('v1.5.0: طلب كتاب — شراء جديد وسط التدفق بيلغي الطلب وبيبدأ الشراء', async () => {
