@@ -54,6 +54,45 @@
   <p class="sub">متجر د. صلاح زعرب — كل شي من هون: جرّب البوت، شوف الزباين، وقّفه، ودرّبه</p>
   <div class="err" id="errBox"></div>
 
+  <!-- دخول اللوحة (قفل C1 — تدقيق 2026-12-01) -->
+  <section id="linkBox" style="display:none">
+    <h2>🔐 دخول اللوحة</h2>
+    <p class="muted">هاي اللوحة مقفولة — ادخل بحساب مدير المتجر (نفس حساب لوحة المتجر) عشان تشوف البيانات. الدخول بيصدر رمز جلسة صالح 24 ساعة على هاد الجهاز بس.</p>
+    <label>اسم دخول المدير</label>
+    <input id="panelLoginId" type="text" placeholder="اسم الدخول" autocomplete="username" spellcheck="false">
+    <label>كلمة المرور</label>
+    <input id="panelLoginPassword" type="password" placeholder="كلمة مرور حساب المدير" autocomplete="current-password" onkeydown="if(event.key==='Enter')panelLogin()">
+    <div class="row">
+      <button class="btn-main" onclick="panelLogin()">🔐 دخول</button>
+    </div>
+    <p class="small" id="linkMsg"></p>
+    <details style="margin-top:10px">
+      <summary class="small" style="cursor:pointer">أو الصق رمز اللوحة يدوياً</summary>
+      <p class="muted">للمشغّل بس — رمز PANEL_TOKEN من Render.</p>
+      <input id="panelTokenInput" type="text" placeholder="الصق الرمز هون…" autocomplete="off" spellcheck="false">
+      <div class="row">
+        <button class="btn-ghost" onclick="savePanelToken()">🔗 اربط بالرمز</button>
+      </div>
+    </details>
+    <div class="row" style="margin-top:8px">
+      <button class="btn-ghost" onclick="unlinkPanel()">🚪 فك الربط (مسح الرمز)</button>
+    </div>
+  </section>
+
+  <!-- ربط واتساب (QR + كود — من داخل اللوحة، لأن صفحة /qr المكشوفة صارت مقفولة) -->
+  <section>
+    <h2>📱 ربط واتساب</h2>
+    <p class="muted">لما البوت يكون مش متصل: جيب كود QR وامسحه من تلفونك، أو جيب كود الربط واكتبه. الكود بينتهي خلال دقيقة تقريباً.</p>
+    <div class="row">
+      <button class="btn-main" id="qrBtn" onclick="loadQrImage()">📷 جيب كود QR</button>
+      <button class="btn-ghost" id="pairBtn" onclick="loadPairCode()">🔢 جيب كود الربط</button>
+    </div>
+    <p class="small" id="qrMsg"></p>
+    <img id="qrImg" alt="WhatsApp QR" style="display:none;width:min(90vw,320px);height:auto;border:1px solid #ccc;border-radius:12px;margin-top:8px">
+    <p id="pairCode" dir="ltr" style="font-size:36px;letter-spacing:10px;font-weight:800;text-align:center;margin:10px 0"></p>
+    <p class="small" id="pairMsg"></p>
+  </section>
+
   <!-- الحالة -->
   <section>
     <h2>📊 الحالة</h2>
@@ -154,7 +193,7 @@
     <div class="row">
       <button class="btn-danger" id="stopBtn" onclick="stopBot()">⛔ إيقاف كامل</button>
     </div>
-    <p class="muted">الإيقاف الكامل: بيفصل البوت عن واتساب نهائياً. لإرجاعه بيلزم ربط جديد بكود من صفحة الربط.</p>
+    <p class="muted">الإيقاف الكامل: بيفصل البوت عن واتساب نهائياً. لإرجاعه بيلزم ربط جديد بكود من قسم «📱 ربط واتساب» فوق (صفحة الربط المكشوفة صارت مقفولة).</p>
     <p class="small" id="ctrlMsg"></p>
   </section>
 
@@ -171,6 +210,71 @@ const API = 'https://whatsapp-web-bot-yzwi.onrender.com';
 let testSessionId = 'panel-' + Math.random().toString(36).slice(2, 10);
 let loadedConfig = null;
 
+// ── رمز اللوحة (قفل C1 — تدقيق 2026-12-01) ───────────────────────────
+// الرمز بينحفظ بـ localStorage على هاد الجهاز بس (zrb-bot-panel-token)،
+// وما بينحط أبداً بالصفحة ولا بالرابط ولا بأي ملف. كل طلبات اللوحة بتبعت
+// Authorization: Bearer <الرمز>، ولو السيرفر رد 401 بتظهر شاشة الدخول.
+// الرمز بيجي من وحدة من طريقين: دخول بحساب مدير المتجر (POST /panel-login
+// — بيصدر رمز جلسة 24 ساعة) أو لصق رمز اللوحة يدوياً (للمشغّل بس).
+// كلمة المرور بتنبعت لسيرفر البوت نفسه بس، وما بتنحفظ أبداً بأي مكان.
+const TOKEN_KEY = 'zrb-bot-panel-token';
+function getPanelToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+function setPanelToken(v) { try { localStorage.setItem(TOKEN_KEY, v); } catch (e) {} }
+function clearPanelToken() { try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+
+let linkShown = false;
+function showLinkScreen(msg) {
+  const sec = document.getElementById('linkBox');
+  sec.style.display = 'block';
+  if (msg) document.getElementById('linkMsg').textContent = msg;
+  if (!linkShown) { linkShown = true; sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+}
+function hideLinkScreen() { linkShown = false; document.getElementById('linkBox').style.display = 'none'; }
+// دخول بحساب مدير المتجر — السيرفر بيتحقق وبيصدر رمز جلسة 24 ساعة.
+// كلمة المرور بتنمسح من الحقل فوراً بعد المحاولة (نجاح أو فشل).
+async function panelLogin() {
+  const idEl = document.getElementById('panelLoginId');
+  const pwEl = document.getElementById('panelLoginPassword');
+  const msgEl = document.getElementById('linkMsg');
+  const id = idEl.value.trim();
+  const pw = pwEl.value;
+  if (!id || !pw) { msgEl.textContent = 'اكتب اسم الدخول وكلمة المرور.'; return; }
+  msgEl.textContent = '⏳ عم بتحقق…';
+  try {
+    const res = await fetch(API + '/panel-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loginId: id, password: pw })
+    });
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
+    if (!res.ok) throw new Error((body && body.error) || ('خطأ ' + res.status));
+    pwEl.value = '';
+    setPanelToken(body.token);
+    hideLinkScreen();
+    hideErr();
+    loadAll();
+  } catch (e) {
+    pwEl.value = '';
+    msgEl.textContent = '❌ ' + e.message;
+  }
+}
+function savePanelToken() {
+  const v = document.getElementById('panelTokenInput').value.trim();
+  if (!v) { document.getElementById('linkMsg').textContent = 'الصق الرمز أولاً.'; return; }
+  setPanelToken(v);
+  document.getElementById('panelTokenInput').value = '';
+  hideLinkScreen();
+  hideErr();
+  loadAll();
+}
+function unlinkPanel() {
+  clearPanelToken();
+  document.getElementById('panelTokenInput').value = '';
+  document.getElementById('panelLoginPassword').value = '';
+  showLinkScreen('انفك الربط — ادخل بحساب المدير من جديد للمتابعة.');
+}
+
 function showErr(msg) {
   const b = document.getElementById('errBox');
   b.style.display = 'block';
@@ -179,7 +283,15 @@ function showErr(msg) {
 function hideErr() { document.getElementById('errBox').style.display = 'none'; }
 
 async function api(path, opts) {
+  opts = opts || {};
+  opts.headers = Object.assign({}, opts.headers || {});
+  const tok = getPanelToken();
+  if (tok) opts.headers['Authorization'] = 'Bearer ' + tok;
   const res = await fetch(API + path, opts);
+  if (res.status === 401) {
+    showLinkScreen('انتهت الجلسة — ادخل بحساب المدير من جديد.');
+    throw new Error('غير مصرّح — رمز اللوحة غير صحيح أو منتهي.');
+  }
   let body = null;
   try { body = await res.json(); } catch (e) { body = null; }
   if (!res.ok) throw new Error((body && body.error) || ('خطأ ' + res.status));
@@ -616,14 +728,81 @@ async function saveTrain() {
   }
 }
 
+// ── ربط واتساب من داخل اللوحة ──
+// صفحة /qr المكشوفة صارت مقفولة برمز، فالربط بيصير من هون: /qr.png
+// بيتجاب بـ fetch + Bearer وبيتعرض كصورة (blob)، والكود بيتجاب من /pair.
+async function loadQrImage() {
+  const img = document.getElementById('qrImg');
+  const msg = document.getElementById('qrMsg');
+  const btn = document.getElementById('qrBtn');
+  try {
+    hideErr();
+    btn.disabled = true;
+    msg.textContent = 'عم بجيب كود QR…';
+    const headers = {};
+    const tok = getPanelToken();
+    if (tok) headers['Authorization'] = 'Bearer ' + tok;
+    const res = await fetch(API + '/qr.png', { headers });
+    if (res.status === 401) {
+      showLinkScreen('انتهت الجلسة — ادخل بحساب المدير من جديد.');
+      throw new Error('غير مصرّح — رمز اللوحة غير صحيح أو منتهي.');
+    }
+    if (res.status === 404) {
+      msg.textContent = 'ما في كود QR هلأ — البوت يا متصل يا لسا عم يجهّز. حدّث الحالة وحاول مجدداً.';
+      img.style.display = 'none';
+      return;
+    }
+    if (!res.ok) throw new Error('خطأ ' + res.status);
+    const blob = await res.blob();
+    if (img.src && img.src.indexOf('blob:') === 0) URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(blob);
+    img.style.display = 'block';
+    msg.textContent = 'امسح الكود من تلفونك: واتساب ← الأجهزة المرتبطة ← ربط جهاز.';
+  } catch (e) {
+    msg.textContent = 'ما قدرت أجيب كود QR: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+async function loadPairCode() {
+  const el = document.getElementById('pairCode');
+  const msg = document.getElementById('pairMsg');
+  const btn = document.getElementById('pairBtn');
+  try {
+    hideErr();
+    btn.disabled = true;
+    msg.textContent = 'عم بجيب الكود…';
+    const r = await api('/pair?format=json');
+    if (r.connected) {
+      el.textContent = '';
+      msg.textContent = '✅ البوت متصل أصلاً — ما في حاجة لكود.';
+      return;
+    }
+    el.textContent = String(r.pairingCode || '').replace(/(.{4})(?=.)/g, '$1 ');
+    msg.textContent = 'اكتبه بتلفونك: واتساب ← الأجهزة المرتبطة ← ربط جهاز ← «الربط برقم الهاتف بدلاً من ذلك». الكود بينتهي خلال دقيقة تقريباً — إذا ما زبط اطلب كود جديد.';
+  } catch (e) {
+    el.textContent = '';
+    msg.textContent = 'ما قدرت أجيب الكود: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ── البداية ──
-loadStatus();
-loadConversations();
-loadAppointments();
-loadPurchases();
-loadBookRequests();
-loadMaintenance();
-loadTrain();
+function loadAll() {
+  loadStatus();
+  loadConversations();
+  loadAppointments();
+  loadPurchases();
+  loadBookRequests();
+  loadMaintenance();
+  loadTrain();
+}
+if (getPanelToken()) {
+  loadAll();
+} else {
+  showLinkScreen('هاي اللوحة مقفولة — ادخل بحساب مدير المتجر عشان تشوف البيانات.');
+}
 newTestChat();
 setInterval(loadStatus, 30000);
 </script>
