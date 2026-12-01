@@ -33,7 +33,7 @@ const {
   // قفل اللوحة (C1 — تدقيق 2026-12-01) + دخول بحساب المدير
   normalizePanelLoginId, setPanelTokenTtlMs, isValidIssuedPanelToken,
   loadPanelTokens, clearIssuedPanelTokens, clearPanelLoginFailures,
-  clearAllPanelLoginAttempts,
+  clearAllPanelLoginAttempts, clearVerifyOrderCodeAttempts,
   // v1.5.1 — حل نسخة واتساب ويب (405)
   resolveWaVersion, LAST_GOOD_WA_VERSION,
 } = require('./server.js');
@@ -2148,6 +2148,159 @@ async function check(name, fn) {
     const panel = fs.readFileSync(path.join(__dirname, 'bot-panel', 'index.html'), 'utf8');
     assert.ok(panel.includes('هذه شفرة جهاز من المتجر'), 'اللوحة لازم تشرح إن 10 أرقام شفرة جهاز مش شفرة كتاب');
     assert.ok(panel.includes('شفرة الكتاب بتبدأ بـ ZR-'), 'اللوحة لازم تقول شفرة الكتاب بتبدأ بـ ZR-');
+  });
+
+  // ── (v1.5.6) التحقق العام من شفرة طلب مكتمل — GET /verify-order-code ──
+  await check('v1.5.6: /verify-order-code — شفرة شراء done صالحة → valid:true + title، وبلا أي بيانات زبون', async () => {
+    fakePurchases.length = 0;
+    fakePurchClock += 1000;
+    fakePurchases.push({ id: ++fakePurchId, sender_mask: '3458', book_n: 1, book_title: 'فإنك بأعيننا', method: 'jawwal', status: 'done', site_code: 'ZR-ABCD23', bank_needed: false, created_at: new Date(fakePurchClock).toISOString() });
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      // حروف صغيرة + فراغات وشرطات زايدة — التنظيف لازم يقبلها
+      const res = await realFetch(`${base}/verify-order-code?code=${encodeURIComponent(' zr - abcd - 23 ')}`);
+      assert.strictEqual(res.status, 200);
+      const b = await res.json();
+      assert.deepStrictEqual(Object.keys(b).sort(), ['title', 'valid'], 'الرد لازم يكون بس valid + title');
+      assert.strictEqual(b.valid, true);
+      assert.strictEqual(b.title, 'فإنك بأعيننا');
+      const raw = JSON.stringify(b);
+      assert.ok(!raw.includes('3458'), 'الرد سرّب mask الزبون');
+      assert.ok(!raw.includes('jawwal'), 'الرد سرّب طريقة الدفع');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.6: /verify-order-code — شفرة شراء مش مكتملة (awaiting_confirm) → valid:false', async () => {
+    fakePurchases.length = 0;
+    fakePurchClock += 1000;
+    fakePurchases.push({ id: ++fakePurchId, sender_mask: '3458', book_n: 2, book_title: 'وجدت نفسي', method: 'jawwal', status: 'awaiting_confirm', site_code: 'ZR-EFGH45', bank_needed: false, created_at: new Date(fakePurchClock).toISOString() });
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const res = await realFetch(`${base}/verify-order-code?code=ZR-EFGH45`);
+      assert.strictEqual(res.status, 200);
+      const b = await res.json();
+      assert.strictEqual(b.valid, false);
+      assert.strictEqual(b.title, undefined, 'شفرة مش مكتملة ما لازم ترجع عنوان الكتاب');
+      assert.ok(!JSON.stringify(b).includes('وجدت نفسي'), 'الرد سرّب عنوان كتاب غير مكتمل');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.6: /verify-order-code — شفرة طلب كتاب → valid:false + hint book_request', async () => {
+    fakeBookRequests.length = 0;
+    fakeBookReqClock += 1000;
+    fakeBookRequests.push({ id: ++fakeBookReqId, sender_mask: '7890', name: 'محمد', site_code: 'ZR-JKMN67', book_title: 'العادات الذرية', status: 'deposit', created_at: new Date(fakeBookReqClock).toISOString() });
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const res = await realFetch(`${base}/verify-order-code?code=ZR-JKMN67`);
+      assert.strictEqual(res.status, 200);
+      const b = await res.json();
+      assert.strictEqual(b.valid, false);
+      assert.strictEqual(b.hint, 'book_request');
+      assert.strictEqual(b.title, undefined, 'طلب كتاب ما لازم يرجع عنوان');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.6: /verify-order-code — شفرة غير موجودة → valid:false، وكود فاضي → 400 missing_code', async () => {
+    fakePurchases.length = 0;
+    fakeBookRequests.length = 0;
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const miss = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`);
+      assert.strictEqual(miss.status, 200);
+      const missBody = await miss.json();
+      assert.strictEqual(missBody.valid, false);
+      assert.strictEqual(missBody.hint, undefined, 'كود مش موجود ما إلو تلميح');
+
+      const empty = await realFetch(`${base}/verify-order-code`);
+      assert.strictEqual(empty.status, 400);
+      assert.deepStrictEqual(await empty.json(), { ok: false, error: 'missing_code' });
+
+      const spaces = await realFetch(`${base}/verify-order-code?code=${encodeURIComponent('   ')}`);
+      assert.strictEqual(spaces.status, 400);
+      assert.deepStrictEqual(await spaces.json(), { ok: false, error: 'missing_code' });
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.6: /verify-order-code — عامة بلا توكن (ليست 401) حتى مع PANEL_TOKEN مضبوط', async () => {
+    fakePurchases.length = 0;
+    fakePurchClock += 1000;
+    fakePurchases.push({ id: ++fakePurchId, sender_mask: '3458', book_n: 1, book_title: 'فإنك بأعيننا', method: 'jawwal', status: 'done', site_code: 'ZR-ABCD23', bank_needed: false, created_at: new Date(fakePurchClock).toISOString() });
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      // بلا أي Authorization — لو النقطة مقفولة كانت رجعت 401
+      const res = await realFetch(`${base}/verify-order-code?code=ZR-ABCD23`);
+      assert.strictEqual(res.status, 200, 'النقطة العامة بلا توكن لازم 200 مش 401');
+      assert.strictEqual((await res.json()).valid, true);
+      // وبنفس الوقت /lookup-code المقفولة لسا بلا توكن → 401 (ما انكسر القفل)
+      const gated = await realFetch(`${base}/lookup-code?code=ZR-ABCD23`);
+      assert.strictEqual(gated.status, 401, '/lookup-code لازم تضل مقفولة بلا توكن');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.6: /verify-order-code — CORS بلا تغيير: أصل المتجر بياخد سماح، وأصل غريب ما بياخد', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const store = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`, { headers: { Origin: 'https://00dust81-hub.github.io' } });
+      assert.strictEqual(store.status, 200);
+      assert.strictEqual(store.headers.get('access-control-allow-origin'), 'https://00dust81-hub.github.io', 'أصل المتجر لازم ياخد سماح CORS');
+      const evil = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`, { headers: { Origin: 'https://evil.example.com' } });
+      assert.strictEqual(evil.status, 200);
+      assert.strictEqual(evil.headers.get('access-control-allow-origin'), null, 'أصل غريب ما لازم ياخد سماح CORS');
+      const local = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`, { headers: { Origin: 'http://localhost:3000' } });
+      assert.strictEqual(local.headers.get('access-control-allow-origin'), 'http://localhost:3000', 'localhost لازم يضل مسموح للتطوير');
+      const preflight = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`, { method: 'OPTIONS', headers: { Origin: 'https://00dust81-hub.github.io', 'Access-Control-Request-Method': 'GET' } });
+      assert.strictEqual(preflight.status, 204);
+      assert.strictEqual(preflight.headers.get('access-control-allow-origin'), 'https://00dust81-hub.github.io');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.6: /verify-order-code — حد المعدل: 10 محاولات / 15 دقيقة لكل IP، والمحاولة 11 → 429', async () => {
+    clearVerifyOrderCodeAttempts();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      for (let i = 1; i <= 11; i++) {
+        const res = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`);
+        if (i <= 10) {
+          assert.strictEqual(res.status, 200, `المحاولة ${i} لازم 200 (وصل ${res.status})`);
+          assert.strictEqual((await res.json()).valid, false);
+        } else {
+          assert.strictEqual(res.status, 429, 'المحاولة 11 لازم 429');
+          assert.deepStrictEqual(await res.json(), { ok: false, error: 'rate_limited' });
+        }
+      }
+      // IP تاني (عبر X-Forwarded-For) ما تأثر بالحد — حصته لحاله
+      const other = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`, { headers: { 'X-Forwarded-For': '203.0.113.7' } });
+      assert.strictEqual(other.status, 200, 'IP مختلف لازم ما يتأثر بحد IP الأول');
+    } finally {
+      clearVerifyOrderCodeAttempts();
+      srv.close();
+    }
   });
 
   await check('v1.5.5: الفحص → تأكيد — الكود من نتيجة الفحص بيأكّد الطلب والبوت بيبعت «شفرة كتابك»', async () => {
