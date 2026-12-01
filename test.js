@@ -176,10 +176,12 @@ function fakeRest(url, opts) {
       Object.assign(row, patch);
       return Promise.resolve({ ok: true, status: 200, json: async () => [row], headers: noHeaders });
     }
-    // GET — مع دعم id=eq. + status=eq. + count=exact + limit
+    // GET — مع دعم id=eq. + site_code=eq. + status=eq. + count=exact + limit
     let rows = [...fakePurchases];
     const idEq = u.searchParams.get('id');
     if (idEq && idEq.startsWith('eq.')) rows = rows.filter((r) => r.id === Number(idEq.slice(3)));
+    const codeEq = u.searchParams.get('site_code');
+    if (codeEq && codeEq.startsWith('eq.')) rows = rows.filter((r) => r.site_code === decodeURIComponent(codeEq.slice(3)));
     const statusEq = u.searchParams.get('status');
     if (statusEq && statusEq.startsWith('eq.')) rows = rows.filter((r) => r.status === statusEq.slice(3));
     const total = rows.length;
@@ -267,10 +269,12 @@ function fakeRest(url, opts) {
       Object.assign(row, patch);
       return Promise.resolve({ ok: true, status: 200, json: async () => [row], headers: noHeaders });
     }
-    // GET — مع دعم id=eq. + status=eq. + count=exact + limit
+    // GET — مع دعم id=eq. + site_code=eq. + status=eq. + count=exact + limit
     let rows = [...fakeBookRequests];
     const idEq = u.searchParams.get('id');
     if (idEq && idEq.startsWith('eq.')) rows = rows.filter((r) => r.id === Number(idEq.slice(3)));
+    const codeEq = u.searchParams.get('site_code');
+    if (codeEq && codeEq.startsWith('eq.')) rows = rows.filter((r) => r.site_code === decodeURIComponent(codeEq.slice(3)));
     const statusEq = u.searchParams.get('status');
     if (statusEq && statusEq.startsWith('eq.')) rows = rows.filter((r) => r.status === statusEq.slice(3));
     const total = rows.length;
@@ -1580,7 +1584,7 @@ async function check(name, fn) {
     assert.ok(sent[0].body.includes('أحمد بيأكده'), `الرد: ${sent[0].body}`);
     assert.ok(!sent[0].body.includes('تم تأكيد الدفع'), 'البوت أكّد الدفع قبل أحمد!');
     assert.strictEqual(fakePurchases[0].status, 'awaiting_confirm');
-    // شفرة الطلب اتولدت لما وصل الوصل وانحفظت مع الطلب
+    // شفرة الكتاب اتولدت لما وصل الوصل وانحفظت مع الطلب
     assert.match(fakePurchases[0].site_code, /^ZR-[A-HJ-KM-NP-TV-Z2-9]{6}$/, `كود الطلب: ${fakePurchases[0].site_code}`);
     const orderCode = fakePurchases[0].site_code;
     // الزبون بيبعت أي شي وهو بانتظار التأكيد — ما في سؤال شفرة أبداً
@@ -1916,7 +1920,7 @@ async function check(name, fn) {
   });
 
   // ══════════════════════════════════════════════════════════════════
-  // v1.5.4 — إلغاء خطوة الشفرة نهائياً + شفرة الطلب ZR-XXXXXX + إصلاح 413
+  // v1.5.4 — إلغاء خطوة الشفرة نهائياً + شفرة الكتاب ZR-XXXXXX + إصلاح 413
   // ══════════════════════════════════════════════════════════════════
   await check('v1.5.4: كود الطلب — generateOrderCode بصيغة ZR-XXXXXX، و normalizeOrderCode بيقبل الصيغتين ويرفض الغلط', async () => {
     for (let i = 0; i < 20; i++) {
@@ -1957,13 +1961,13 @@ async function check(name, fn) {
     assert.ok(!REPLIES.ai.facts.includes('10 أرقام'), 'الحقائق لسا فيها «10 أرقام»');
     assert.ok(!REPLIES.ai.facts.includes('بيطلب شفرته'), 'الحقائق لسا فيها طلب شفرة');
     assert.ok(!REPLIES.ai.system_prompt.includes('اطلب شفرته'), 'الـ prompt لسا فيه طلب شفرة');
-    assert.ok(REPLIES.ai.facts.includes('ZR-XXXXXX'), 'الحقائق لازم تشرح شفرة الطلب');
+    assert.ok(REPLIES.ai.facts.includes('ZR-XXXXXX'), 'الحقائق لازم تشرح شفرة الكتاب');
     // قالب syncFacts (بيعيد توليد الحقائق عند كل /config) — لازم يكون محدّث كمان
     applyReplies(JSON.parse(JSON.stringify(REPLIES)));
     const facts = getDerived().facts;
     assert.ok(!facts.includes('10 أرقام'), 'حقائق syncFacts لسا فيها «10 أرقام»');
     assert.ok(!facts.includes('بيطلب شفرته'), 'حقائق syncFacts لسا فيها طلب شفرة');
-    assert.ok(facts.includes('ZR-XXXXXX'), 'حقائق syncFacts لازم تشرح شفرة الطلب');
+    assert.ok(facts.includes('ZR-XXXXXX'), 'حقائق syncFacts لازم تشرح شفرة الكتاب');
   });
 
   await check('v1.5.4: تأكيد طلب قديم بحالة awaiting_code (من v1.5.3) بيكمل بكود مولّد، وكود غلط من اللوحة → 400', async () => {
@@ -2045,12 +2049,162 @@ async function check(name, fn) {
     assert.ok(panel.includes("'/purchases/' + id + '/confirm'"), 'تأكيد الشراء لازم ينادي /purchases/:id/confirm');
     assert.ok(panel.includes("'/book-requests/' + id + '/confirm'"), 'تأكيد طلب الكتاب لازم ينادي /book-requests/:id/confirm');
     assert.ok(panel.includes('JSON.stringify({ code })'), 'زر التأكيد لازم يبعت الكود بالجسم');
-    assert.ok(panel.includes('الشفرة'), 'اللوحة ما فيها تسمية «الشفرة»');
+    assert.ok(panel.includes('شفرة الكتاب'), 'اللوحة ما فيها تسمية «شفرة الكتاب»');
     assert.ok(!panel.includes('بيطلب منه شفرته من الموقع'), 'وصف قسم الطلبات لسا فيه سؤال الشفرة');
     assert.ok(!panel.includes('شفرة الموقع'), 'اللوحة لسا فيها عرض «شفرة الموقع» القديم');
     assert.ok(!panel.includes('بيفحص حساب الزبون بالشفرة'), 'وصف الصيانة لسا فيه الشفرة');
     assert.ok(panel.includes('🔧 الصيانة — لسند'), 'قسم الصيانة مش موسوم «لسند»');
     assert.ok(panel.includes('لسند</span>'), 'تذاكر الصيانة مش موسومة «لسند»');
+    // نسخة gh-pages-shell لازم تضل مطابقة
+    const shellPanel = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'whacka-rescue', 'gh-pages-shell', 'bot-panel', 'index.html'), 'utf8');
+    assert.strictEqual(shellPanel, panel, 'نسختا اللوحة مش متطابقتين!');
+  });
+
+  // v1.5.5 — شفرة لكل كتاب + فحص الشفرة باللوحة + التأكيد بعد التحويل
+  // ══════════════════════════════════════════════════════════════════
+  await check('v1.5.5: /lookup-code — طلب شراء موجود (حروف صغيرة + شرطة زايدة) + الفحص للقراءة فقط', async () => {
+    fakePurchases.length = 0;
+    fakePurchClock += 1000;
+    fakePurchases.push({ id: ++fakePurchId, sender_mask: '3458', book_n: 1, book_title: 'فإنك بأعيننا', method: 'jawwal', status: 'awaiting_confirm', site_code: 'ZR-ABC234', bank_needed: false, created_at: new Date(fakePurchClock).toISOString() });
+    const before = JSON.stringify(fakePurchases[0]);
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const res = await botFetch(`${base}/lookup-code?code=${encodeURIComponent('abc-234')}`);
+      assert.strictEqual(res.status, 200);
+      const b = await res.json();
+      assert.strictEqual(b.ok, true);
+      assert.strictEqual(b.found, true);
+      assert.strictEqual(b.type, 'purchase');
+      assert.strictEqual(b.id, fakePurchases[0].id);
+      assert.strictEqual(b.bookTitle, 'فإنك بأعيننا');
+      assert.strictEqual(b.mask, '3458');
+      assert.strictEqual(b.method, 'jawwal');
+      assert.strictEqual(b.status, 'awaiting_confirm');
+      assert.strictEqual(b.receipt, true, 'الوصل لازم يكون واصل بانتظار التأكيد');
+      assert.strictEqual(b.code, 'ZR-ABC234');
+      assert.ok(b.createdAt, 'لازم فيه تاريخ الإنشاء');
+      assert.strictEqual(JSON.stringify(fakePurchases[0]), before, 'الفحص لازم ما يغيّر أي بيانات');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.5: /lookup-code — طلب كتاب موجود + مش موجود + كود ناقص → 400 + كود غلط → 400 + بلا توكن → 401', async () => {
+    fakeBookRequests.length = 0;
+    fakeBookReqClock += 1000;
+    fakeBookRequests.push({ id: ++fakeBookReqId, sender_mask: '7890', name: 'محمد', site_code: 'ZR-DEF567', book_title: 'العادات الذرية', status: 'deposit', created_at: new Date(fakeBookReqClock).toISOString() });
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const okRes = await botFetch(`${base}/lookup-code?code=ZR-DEF567`);
+      assert.strictEqual(okRes.status, 200);
+      const okBody = await okRes.json();
+      assert.strictEqual(okBody.found, true);
+      assert.strictEqual(okBody.type, 'book_request');
+      assert.strictEqual(okBody.bookTitle, 'العادات الذرية');
+      assert.strictEqual(okBody.mask, '7890');
+      assert.strictEqual(okBody.method, null, 'طلب الكتاب ما إلو طريقة دفع');
+      assert.strictEqual(okBody.status, 'deposit');
+      assert.strictEqual(okBody.receipt, true, 'العربون وصل بالحالة deposit');
+      assert.strictEqual(okBody.code, 'ZR-DEF567');
+
+      const missRes = await botFetch(`${base}/lookup-code?code=ZR-ZZZ999`);
+      assert.strictEqual(missRes.status, 200);
+      const missBody = await missRes.json();
+      assert.strictEqual(missBody.found, false);
+      assert.strictEqual(missBody.hint, undefined, 'كود صالح مش موجود ما إلو تلميح');
+
+      const emptyRes = await botFetch(`${base}/lookup-code`);
+      assert.strictEqual(emptyRes.status, 400);
+      assert.strictEqual((await emptyRes.json()).reason, 'missing_code');
+
+      const badRes = await botFetch(`${base}/lookup-code?code=12345`);
+      assert.strictEqual(badRes.status, 400);
+      assert.strictEqual((await badRes.json()).reason, 'invalid_code');
+
+      const noToken = await realFetch(`${base}/lookup-code?code=ZR-DEF567`);
+      assert.strictEqual(noToken.status, 401, 'الفحص مقفل بالتوكن — بلا رمز لازم 401');
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.5: /lookup-code — إدخال 10 أرقام → hint device_code، واللوحة بتشرح الفرق', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const res = await botFetch(`${base}/lookup-code?code=${encodeURIComponent('123 456 7890')}`);
+      assert.strictEqual(res.status, 200);
+      const b = await res.json();
+      assert.strictEqual(b.found, false);
+      assert.strictEqual(b.hint, 'device_code');
+    } finally {
+      srv.close();
+    }
+    const panel = fs.readFileSync(path.join(__dirname, 'bot-panel', 'index.html'), 'utf8');
+    assert.ok(panel.includes('هذه شفرة جهاز من المتجر'), 'اللوحة لازم تشرح إن 10 أرقام شفرة جهاز مش شفرة كتاب');
+    assert.ok(panel.includes('شفرة الكتاب بتبدأ بـ ZR-'), 'اللوحة لازم تقول شفرة الكتاب بتبدأ بـ ZR-');
+  });
+
+  await check('v1.5.5: الفحص → تأكيد — الكود من نتيجة الفحص بيأكّد الطلب والبوت بيبعت «شفرة كتابك»', async () => {
+    fakePurchases.length = 0;
+    applyReplies(JSON.parse(JSON.stringify(REPLIES))); // الردود الحقيقية (شفرة كتابك)
+    const jid = '970599123458@s.whatsapp.net';
+    await buildReply('مرحبا', jid); // جلسة عشان findJidByMask يلاقي المحادثة
+    fakePurchClock += 1000;
+    fakePurchases.push({ id: ++fakePurchId, sender_mask: '3458', book_n: 1, book_title: 'فإنك بأعيننا', method: 'jawwal', status: 'awaiting_confirm', site_code: 'ZR-ABC234', bank_needed: false, created_at: new Date(fakePurchClock).toISOString() });
+    const id = fakePurchases[0].id;
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const lookRes = await botFetch(`${base}/lookup-code?code=ZR-ABC234`);
+      const lookBody = await lookRes.json();
+      assert.strictEqual(lookBody.found, true);
+      sent.length = 0;
+      const okRes = await botFetch(`${base}/purchases/${id}/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: lookBody.code }) });
+      assert.strictEqual(okRes.status, 200);
+      const okBody = await okRes.json();
+      assert.strictEqual(okBody.confirmed, true);
+      assert.strictEqual(okBody.code, 'ZR-ABC234');
+      assert.strictEqual(fakePurchases[0].status, 'done');
+      assert.strictEqual(sent.length, 1);
+      assert.ok(sent[0].body.includes('شفرة كتابك: ZR-ABC234'), `رسالة الإتمام: ${sent[0].body}`);
+    } finally {
+      srv.close();
+    }
+  });
+
+  await check('v1.5.5: نصوص الإتمام — «شفرة كتابك» بدل «شفرة طلبك» + حقائق syncFacts بتقول «شفرة الكتاب»', async () => {
+    assert.ok(REPLIES.replies.purchase_confirmed.includes('شفرة كتابك: {code}'), 'إتمام الشراء لازم يقول «شفرة كتابك»');
+    assert.ok(!REPLIES.replies.purchase_confirmed.includes('شفرة طلبك'), 'إتمام الشراء لسا فيه «شفرة طلبك»');
+    assert.ok(REPLIES.replies.bookreq_confirmed.includes('شفرة كتابك: {code}'), 'إتمام طلب الكتاب لازم يقول «شفرة كتابك»');
+    assert.ok(!REPLIES.replies.bookreq_confirmed.includes('شفرة طلبك'), 'إتمام طلب الكتاب لسا فيه «شفرة طلبك»');
+    assert.ok(REPLIES.en.purchase_confirmed.includes('Your book code: {code}'), 'الإتمام الإنجليزي لازم يقول «Your book code»');
+    assert.ok(REPLIES.en.bookreq_confirmed.includes('Your book code: {code}'), 'إتمام طلب الكتاب الإنجليزي لازم يقول «Your book code»');
+    applyReplies(JSON.parse(JSON.stringify(REPLIES)));
+    const facts = getDerived().facts;
+    assert.ok(facts.includes('شفرة الكتاب'), 'حقائق syncFacts لازم تقول «شفرة الكتاب»');
+    assert.ok(!facts.includes('شفرة الطلب'), 'حقائق syncFacts لسا فيها «شفرة الطلب»');
+    assert.ok(facts.includes('ZR-XXXXXX'), 'حقائق syncFacts لازم تشرح الشفرة');
+  });
+
+  await check('v1.5.5: اللوحة — قسم «🔍 فحص شفرة» + تسمية «شفرة الكتاب» + سطر التأكيد بعد التحويل', async () => {
+    const panelPath = path.join(__dirname, 'bot-panel', 'index.html');
+    const panel = fs.readFileSync(panelPath, 'utf8');
+    assert.ok(panel.includes('🔍 فحص شفرة'), 'اللوحة ما فيها قسم فحص الشفرة');
+    assert.ok(panel.includes('lookupCodeInput'), 'قسم الفحص ما فيه خانة إدخال');
+    assert.ok(panel.includes("'/lookup-code?code='"), 'الفحص لازم ينادي /lookup-code');
+    assert.ok(panel.includes('confirmLookup'), 'نتيجة الفحص ما فيها زر تأكيد');
+    assert.ok(panel.includes('lookup-code-'), 'حقل شفرة نتيجة الفحص لازم يكون بمعرّف مميز');
+    assert.ok(panel.includes('شفرة الكتاب'), 'اللوحة ما فيها تسمية «شفرة الكتاب»');
+    assert.ok(panel.includes('أكّد بس بعد ما تشوف التحويل على واتساب'), 'اللوحة ما فيها سطر «أكّد بس بعد ما تشوف التحويل على واتساب»');
+    assert.ok(panel.includes('تم التأكيد ✅ والبوت بعت الشفرة للزبون'), 'بعد التأكيد من الفحص لازم تظهر رسالة «تم التأكيد ✅ والبوت بعت الشفرة للزبون»');
+    assert.ok(!panel.includes('شفرة الطلب'), 'اللوحة لسا فيها «شفرة الطلب» القديمة');
     // نسخة gh-pages-shell لازم تضل مطابقة
     const shellPanel = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'whacka-rescue', 'gh-pages-shell', 'bot-panel', 'index.html'), 'utf8');
     assert.strictEqual(shellPanel, panel, 'نسختا اللوحة مش متطابقتين!');
