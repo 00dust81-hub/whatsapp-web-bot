@@ -30,6 +30,7 @@ const {
   makeWASocket,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   downloadMediaMessage,
   Browsers,
 } = require('@whiskeysockets/baileys');
@@ -1913,15 +1914,63 @@ async function writeQrPng(qrString) {
   }
 }
 
+// ── نسخة عميل واتساب ويب (v1.5.1 — إصلاح انقطاع 405) ──────────────────────
+// 2026-12-01: السوكيت كان بينقطع على طول بـ «connection closed (status 405)»
+// وبيرجع يعيد الاتصال للأبد — حتى بعد إعادة التشغيل. السبب: نسخة عميل واتساب
+// ويب اللي بتمرر لـ makeWASocket كانت قديمة، وواتساب بطل يقبلها.
+// الدليل: النسخة المضمّنة بـ Baileys ‏7.0.0-rc14 هي [2, 3000, 1043857760]
+// (من تموز 2026)، بينما النسخة الحية اللي بيخدمها web.whatsapp.com/sw.js
+// هي [2, 3000, 1056643362] (مقيسة حي 2026-12-01). والكود القديم كان بيجيب
+// النسخة من fetchLatestBaileysVersion بس — وهاد بيرجع نسخة مستودع Baileys
+// (نفس القديمة)، وفوق هيك الدالة ما بترمي خطأ أبداً (بترجع
+// { version: bundled, isLatest: false, error }) فالـ try/catch ما كان يشتغل
+// والكود كان بيمرر النسخة القديمة بصمت.
+// الحل: جرّب fetchLatestWaWebVersion أولاً (النسخة الحية من واتساب نفسه)،
+// بعدين fetchLatestBaileysVersion، وما تقبل أي نسخة أقدم من آخر نسخة جيدة
+// معروفة (LAST_GOOD_WA_VERSION) — هيك ما بنرجع لورا أبداً. كل خطوة بتتسجل
+// بالكونسول عشان أي فشل يبين بدل ما ينسكت عنه.
+const BUNDLED_BAILEYS_VERSION = [2, 3000, 1043857760]; // المضمّنة بـ rc14 — قديمة، لا تستخدمها
+const LAST_GOOD_WA_VERSION = [2, 3000, 1056643362]; // آخر نسخة حيّة موثقة من web.whatsapp.com/sw.js (2026-12-01)
+function isValidVersion(v) {
+  return Array.isArray(v) && v.length === 3 && v.every((n) => Number.isInteger(n) && n >= 0);
+}
+function compareVersions(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+// fetchers قابلة للحقن — للاختبارات بس (الافتراضي: دوال Baileys الحقيقية).
+async function resolveWaVersion(fetchers = {}) {
+  const waWeb = fetchers.fetchLatestWaWebVersion || fetchLatestWaWebVersion;
+  const baileys = fetchers.fetchLatestBaileysVersion || fetchLatestBaileysVersion;
+  const attempts = [
+    ['web.whatsapp.com (live)', waWeb],
+    ['Baileys master', baileys],
+  ];
+  for (const [source, fn] of attempts) {
+    try {
+      const r = await fn();
+      if (r && r.isLatest && isValidVersion(r.version) && compareVersions(r.version, LAST_GOOD_WA_VERSION) >= 0) {
+        console.log(`[wa] WA Web version ${r.version.join('.')} (from ${source})`);
+        return r.version;
+      }
+      const why = !r ? 'no result'
+        : !r.isLatest ? 'not latest'
+        : !isValidVersion(r.version) ? 'bad version shape'
+        : `stale (${r.version.join('.')} < ${LAST_GOOD_WA_VERSION.join('.')})`;
+      console.warn(`[wa] version from ${source} rejected (${why})${r && r.error ? ` — ${r.error.message || r.error}` : ''}`);
+    } catch (err) {
+      console.warn(`[wa] version fetch from ${source} failed:`, err && err.message);
+    }
+  }
+  console.warn(`[wa] using last known-good WA Web version ${LAST_GOOD_WA_VERSION.join('.')} (fetches failed — check network)`);
+  return LAST_GOOD_WA_VERSION;
+}
+
 async function startWhatsApp() {
   if (stopping) return;
-  let version;
-  try {
-    const v = await fetchLatestBaileysVersion();
-    version = v.version;
-  } catch {
-    version = undefined; // بيستخدم النسخة الافتراضية بالمكتبة
-  }
+  const version = await resolveWaVersion();
   let state;
   try {
     state = await useMultiFileAuthState(AUTH_DIR);
@@ -2727,6 +2776,8 @@ module.exports = {
   setWhatsAppSender,
   getConnectionState,
   startWhatsApp,
+  resolveWaVersion,
+  LAST_GOOD_WA_VERSION,
   sendWhatsApp,
   sendWhatsAppCode,
   handleIncoming,

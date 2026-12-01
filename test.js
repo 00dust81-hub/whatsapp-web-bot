@@ -24,6 +24,8 @@ const {
   analyzeReceiptImage, setMediaDownloader, setTakeoverDelayMs, fireTakeover,
   discoverLine, extractBookRequestTitle, takeExtraReply,
   saveBookRequest, fetchBookRequests, countBookRequestsNew,
+  // v1.5.1 — حل نسخة واتساب ويب (405)
+  resolveWaVersion, LAST_GOOD_WA_VERSION,
 } = require('./server.js');
 
 const CATALOG_PRICES = [3, 7, 8, 10, 12];
@@ -1896,6 +1898,50 @@ async function check(name, fn) {
     assert.ok(typeof analysis === 'string' && analysis.length > 0, 'التحليل الحي لازم يرجع نص');
     assert.ok(!/تم تاكيد الدفع|الوصل صحيح/.test(analysis), 'التحليل الحي ممنوع يدّعي تأكيد');
   });
+  // ── v1.5.1: نسخة عميل واتساب ويب — إصلاح انقطاع 405 ──────────────────────
+  await check('v1.5.1: resolveWaVersion — بياخد النسخة الحية من web.whatsapp.com أولاً', async () => {
+    let baileysCalled = false;
+    const v = await resolveWaVersion({
+      fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 1056643362], isLatest: true }),
+      fetchLatestBaileysVersion: async () => { baileysCalled = true; return { version: [2, 3000, 1043857760], isLatest: true }; },
+    });
+    assert.deepStrictEqual(v, [2, 3000, 1056643362]);
+    assert.strictEqual(baileysCalled, false, 'ما كان لازم ينادي Baileys master والنسخة الحية موجودة');
+  });
+
+  await check('v1.5.1: resolveWaVersion — إذا النسخة الحية فشلت بياخد Baileys master إذا أحدث من آخر نسخة جيدة', async () => {
+    const v = await resolveWaVersion({
+      fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 1043857760], isLatest: false, error: new Error('fetch failed') }),
+      fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 1060000000], isLatest: true }),
+    });
+    assert.deepStrictEqual(v, [2, 3000, 1060000000]);
+  });
+
+  await check('v1.5.1: resolveWaVersion — بيرفض نسخة Baileys القديمة حتى لو isLatest:true (فخ الصمت)', async () => {
+    const v = await resolveWaVersion({
+      fetchLatestWaWebVersion: async () => { throw new Error('network down'); },
+      fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 1043857760], isLatest: true }),
+    });
+    assert.deepStrictEqual(v, LAST_GOOD_WA_VERSION, 'لازم يرجع آخر نسخة جيدة مش المضمّنة القديمة');
+    assert.ok(v[2] > 1043857760, 'آخر نسخة جيدة لازم تكون أحدث من المضمّنة بـ rc14');
+  });
+
+  await check('v1.5.1: resolveWaVersion — إذا كل المصادر فشلت بيرجع آخر نسخة جيدة', async () => {
+    const v = await resolveWaVersion({
+      fetchLatestWaWebVersion: async () => { throw new Error('down'); },
+      fetchLatestBaileysVersion: async () => { throw new Error('down'); },
+    });
+    assert.deepStrictEqual(v, LAST_GOOD_WA_VERSION);
+  });
+
+  await check('v1.5.1: resolveWaVersion — بيرفض نسخة بشكل غلط', async () => {
+    const v = await resolveWaVersion({
+      fetchLatestWaWebVersion: async () => ({ version: '2.3000.x', isLatest: true }),
+      fetchLatestBaileysVersion: async () => ({ version: [2, 3000], isLatest: true }),
+    });
+    assert.deepStrictEqual(v, LAST_GOOD_WA_VERSION);
+  });
+
   console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);
   process.exit(fail ? 1 : 0);
 })();
