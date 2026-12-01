@@ -7,6 +7,9 @@
 //   اليومي واصل على IP هاد الجهاز المشترك — 402).
 process.env.SUPABASE_URL = 'https://test.supabase.co';
 process.env.SUPABASE_ANON_KEY = 'test-anon-key';
+// قفل اللوحة (C1): رمز وهمي للاختبارات بس — أبداً مش قيمة حقيقية.
+// كل طلبات البوت بالاختبارات لازم تبعت هاد الرمز (botFetch تحت).
+process.env.PANEL_TOKEN = 'test-token-xyz';
 // لوحة التحكم: مجلد جلسة مؤقت للاختبارات — عشان /stop ما يمسح auth_info الحقيقي
 process.env.WA_AUTH_DIR = 'auth_info_test_tmp';
 
@@ -25,6 +28,10 @@ const {
   analyzeReceiptImage, setMediaDownloader, setTakeoverDelayMs, fireTakeover,
   discoverLine, extractBookRequestTitle, takeExtraReply,
   saveBookRequest, fetchBookRequests, countBookRequestsNew,
+  // قفل اللوحة (C1 — تدقيق 2026-12-01) + دخول بحساب المدير
+  normalizePanelLoginId, setPanelTokenTtlMs, isValidIssuedPanelToken,
+  loadPanelTokens, clearIssuedPanelTokens, clearPanelLoginFailures,
+  clearAllPanelLoginAttempts,
   // v1.5.1 — حل نسخة واتساب ويب (405)
   resolveWaVersion, LAST_GOOD_WA_VERSION,
 } = require('./server.js');
@@ -45,6 +52,13 @@ function assertNoInventedPrice(text, label) {
 
 // ── Supabase وهمية (stub على fetch) ──────────────────────────────────────
 const realFetch = globalThis.fetch;
+// (قفل C1) كل طلبات البوت بالاختبارات بتبعت رمز اللوحة الوهمي —
+// الاختبارات اللي بتفحص غياب/غلط الرمز بتستخدم realFetch مباشرة.
+const TEST_PANEL_TOKEN = 'test-token-xyz';
+const botFetch = (url, opts = {}) => realFetch(url, {
+  ...opts,
+  headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + TEST_PANEL_TOKEN },
+});
 const fakeDb = new Map(); // phone → { hash, createdAt, attempts, used }
 function fakeSupabase(url, opts) {
   if (typeof url === 'string' && url.includes('/rest/v1/rpc/')) {
@@ -62,7 +76,7 @@ function fakeSupabase(url, opts) {
 
 // ── جداول لوحة التحكم الوهمية (bot_messages + bot_settings) ─────────────
 const fakeMessages = []; // {id, sender_mask, direction, type, text, created_at}
-const fakeSettings = {}; // {paused, replies}
+const fakeSettingsRows = {}; // id → {paused, replies} — صف 1 إعدادات البوت، صف 2 رموز جلسات اللوحة
 let fakeMsgId = 0;
 let fakeMsgClock = Date.now();
 // (v1.3.0) طلبات المواعيد الوهمية
@@ -306,15 +320,21 @@ function fakeRest(url, opts) {
     if (method === 'POST') {
       const rows = JSON.parse(opts.body);
       for (const r of rows) {
-        if (r.paused !== undefined) fakeSettings.paused = r.paused;
-        if (r.replies !== undefined) fakeSettings.replies = r.replies;
+        const id = r.id == null ? 1 : r.id;
+        const cur = fakeSettingsRows[id] || {};
+        if (r.paused !== undefined) cur.paused = r.paused;
+        if (r.replies !== undefined) cur.replies = r.replies;
+        fakeSettingsRows[id] = cur;
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => [], headers: noHeaders });
     }
-    const row = ('paused' in fakeSettings || 'replies' in fakeSettings)
-      ? [{ id: 1, paused: !!fakeSettings.paused, replies: fakeSettings.replies ?? null }]
-      : [];
-    return Promise.resolve({ ok: true, status: 200, json: async () => row, headers: noHeaders });
+    const idEq = u.searchParams.get('id');
+    const wantId = idEq && idEq.startsWith('eq.') ? Number(idEq.slice(3)) : null;
+    const ids = wantId != null ? [wantId] : Object.keys(fakeSettingsRows).map(Number);
+    const rows = ids.filter((id) => fakeSettingsRows[id]).map((id) => ({
+      id, paused: !!fakeSettingsRows[id].paused, replies: fakeSettingsRows[id].replies ?? null,
+    }));
+    return Promise.resolve({ ok: true, status: 200, json: async () => rows, headers: noHeaders });
   }
   if (table === 'affiliate_clicks') {
     // GET — مع دعم ref_code=eq. + limit، الأحدث أولاً
@@ -328,7 +348,15 @@ function fakeRest(url, opts) {
   }
   return null;
 }
+// (C1 — دخول اللوحة) حساب مدير وهمي للاختبارات بس — أبداً مش قيمة حقيقية.
+const TEST_ADMIN_LOGIN_ID = 'testadmin';
+const TEST_ADMIN_PASSWORD = 'test-admin-pass';
 function fakeRpc(fn, body) {
+  if (fn === 'admin_login') {
+    // نفس عقد RPC الحقيقي: بيرجع نص 'ok' أو 'wrong_password'
+    return body.p_login_id === TEST_ADMIN_LOGIN_ID && body.p_password_hash === sha256Hex(TEST_ADMIN_PASSWORD)
+      ? 'ok' : 'wrong_password';
+  }
   if (fn === 'request_phone_code') {
     const rows = [...fakeDb.values()].filter((r) => r.phone === body.p_phone && Date.now() - r.createdAt < 3600_000);
     if (rows.length >= 3) return 'rate_limited';
@@ -584,12 +612,12 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const badPhone = await realFetch(`${base}/send-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '12345' }) });
+      const badPhone = await botFetch(`${base}/send-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '12345' }) });
       assert.strictEqual(badPhone.status, 400);
       assert.strictEqual((await badPhone.json()).reason, 'invalid_phone');
 
       sent.length = 0;
-      const sendRes = await realFetch(`${base}/send-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '0591234567' }) });
+      const sendRes = await botFetch(`${base}/send-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '0591234567' }) });
       const sendBody = await sendRes.json();
       assert.strictEqual(sendRes.status, 200, `send-code: ${JSON.stringify(sendBody)}`);
       assert.strictEqual(sendBody.ok, true);
@@ -599,15 +627,15 @@ async function check(name, fn) {
       const code = sent[0].body.match(/(\d{6})/)[1];
       assert.ok(/^\d{6}$/.test(code), `الكود: ${code}`);
 
-      const wrongRes = await realFetch(`${base}/verify-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '0591234567', code: '000000' }) });
+      const wrongRes = await botFetch(`${base}/verify-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '0591234567', code: '000000' }) });
       assert.strictEqual(wrongRes.status, 400);
       assert.strictEqual((await wrongRes.json()).reason, 'wrong_code');
 
-      const okRes = await realFetch(`${base}/verify-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '0591234567', code }) });
+      const okRes = await botFetch(`${base}/verify-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '0591234567', code }) });
       assert.strictEqual(okRes.status, 200, `verify: ${JSON.stringify(await okRes.clone().json())}`);
       assert.strictEqual((await okRes.json()).ok, true);
 
-      const shortRes = await realFetch(`${base}/verify-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '0591234567', code: '123' }) });
+      const shortRes = await botFetch(`${base}/verify-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '0591234567', code: '123' }) });
       assert.strictEqual(shortRes.status, 400);
       assert.strictEqual((await shortRes.json()).reason, 'invalid_code');
     } finally {
@@ -621,14 +649,14 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const root = await realFetch(`${base}/`);
+      const root = await botFetch(`${base}/`);
       assert.ok(root.ok);
-      const health = await realFetch(`${base}/health`);
+      const health = await botFetch(`${base}/health`);
       const h = await health.json();
       assert.strictEqual(health.status, 200);
       assert.strictEqual(h.service, 'whatsapp-web-bot');
       assert.ok('state' in h, 'health لازم فيه حالة الواتساب');
-      const status = await realFetch(`${base}/status`);
+      const status = await botFetch(`${base}/status`);
       assert.strictEqual(status.status, 200);
       const st = await status.json();
       assert.strictEqual(st.mode, 'live');
@@ -646,21 +674,21 @@ async function check(name, fn) {
     try {
       // بدون ملف QR
       if (fs.existsSync(qrFile)) fs.rmSync(qrFile);
-      const page1 = await realFetch(`${base}/qr`);
+      const page1 = await botFetch(`${base}/qr`);
       const html1 = await page1.text();
       assert.strictEqual(page1.status, 200);
       assert.ok(html1.includes('QR') || html1.includes('كود'), 'صفحة QR لازم تذكر الكود');
-      const png404 = await realFetch(`${base}/qr.png`);
+      const png404 = await botFetch(`${base}/qr.png`);
       assert.strictEqual(png404.status, 404);
 
       // مع ملف QR وهمي (PNG 1×1)
       const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
       fs.writeFileSync(qrFile, tinyPng);
-      const page2 = await realFetch(`${base}/qr`);
+      const page2 = await botFetch(`${base}/qr`);
       const html2 = await page2.text();
       assert.ok(html2.includes('/qr.png'), 'الصفحة لازم تعرض صورة QR');
       assert.ok(html2.includes('امسح'), 'الصفحة لازم تقول امسح الكود');
-      const png200 = await realFetch(`${base}/qr.png`);
+      const png200 = await botFetch(`${base}/qr.png`);
       assert.strictEqual(png200.status, 200);
       assert.ok(String(png200.headers.get('content-type') || '').includes('image/png'));
       const buf = Buffer.from(await png200.arrayBuffer());
@@ -679,26 +707,29 @@ async function check(name, fn) {
     const qrFile = path.join(__dirname, 'qr.png');
     try {
       // بدون بديل وبدون سوكيت (الاختبارات ما بتشغّل واتساب) → 503 واضح
-      const noSock = await realFetch(`${base}/pair?format=json`);
+      const noSock = await botFetch(`${base}/pair?format=json`);
       assert.strictEqual(noSock.status, 503);
       assert.strictEqual((await noSock.json()).reason, 'whatsapp_starting');
 
       // بديل وهمي ثابت للاختبار
       setPairingCodeRequester(async () => 'ABCDEFGH');
-      const pairRes = await realFetch(`${base}/pair?format=json`);
+      const pairRes = await botFetch(`${base}/pair?format=json`);
       assert.strictEqual(pairRes.status, 200);
       const pairBody = await pairRes.json();
       assert.strictEqual(pairBody.ok, true);
       assert.strictEqual(pairBody.pairingCode, 'ABCDEFGH');
       assert.ok(pairBody.pairingCodeAt, 'لازم pairingCodeAt');
 
-      const statusRes = await realFetch(`${base}/status`);
+      // (قفل C1) /status مفتوح بدون رمز، فما لازم يسرّب كود الربط أبداً —
+      // الكود بيتاخد بس من /pair المقفول (فوق). قبل القفل كان /status
+      // يشمل الكود، وهاد كان يخلي قفل /pair بلا معنى.
+      const statusRes = await botFetch(`${base}/status`);
       const st = await statusRes.json();
-      assert.strictEqual(st.pairingCode, 'ABCDEFGH', '/status لازم يشمل الكود');
-      assert.strictEqual(st.pairingCodeAt, pairBody.pairingCodeAt);
+      assert.strictEqual(st.pairingCode, undefined, '/status ما لازم يشمل كود الربط');
+      assert.strictEqual(st.pairingCodeAt, undefined, '/status ما لازم يشمل وقت الكود');
 
       // صفحة HTML بتعرض الكود وخطوات الربط
-      const page = await realFetch(`${base}/pair`);
+      const page = await botFetch(`${base}/pair`);
       const html = await page.text();
       assert.strictEqual(page.status, 200);
       assert.ok(html.includes('ABCD EFGH'), 'الصفحة لازم تعرض الكود مجموعتين');
@@ -706,7 +737,7 @@ async function check(name, fn) {
       assert.ok(html.includes('الربط برقم الهاتف بدلاً من ذلك'), 'الصفحة لازم فيها اسم زر واتساب');
 
       // /qr لسا شغالة وبتشاور على /pair وبتعرض الكود الحالي
-      const qrPage = await realFetch(`${base}/qr`);
+      const qrPage = await botFetch(`${base}/qr`);
       const qrHtml = await qrPage.text();
       assert.strictEqual(qrPage.status, 200);
       assert.ok(qrHtml.includes('/pair'), 'صفحة QR لازم تشاور على كود الربط');
@@ -723,6 +754,190 @@ async function check(name, fn) {
     } finally {
       setPairingCodeRequester(null);
       if (fs.existsSync(qrFile)) fs.rmSync(qrFile);
+      srv.close();
+    }
+  });
+
+  // ── قفل اللوحة (C1 — تدقيق 2026-12-01) ──
+  await check('قفل اللوحة: بدون رمز → 401 على كل المسارات المقفولة، وبرمز غلط → 401، وبرمز صح → 200', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const qrFile = path.join(__dirname, 'qr.png');
+    try {
+      const gated = [
+        '/conversations', '/config', '/pause', '/qr', '/pair?format=json',
+        '/bot-state', '/referrals', '/book-requests', '/appointments',
+        '/maintenance', '/purchases',
+      ];
+      for (const p of gated) {
+        const noToken = await realFetch(`${base}${p}`);
+        assert.strictEqual(noToken.status, 401, `${p} بدون رمز لازم 401 (وصل ${noToken.status})`);
+        const noBody = await noToken.json();
+        assert.strictEqual(noBody.reason, 'unauthorized');
+        const wrong = await realFetch(`${base}${p}`, { headers: { Authorization: 'Bearer wrong-token' } });
+        assert.strictEqual(wrong.status, 401, `${p} برمز غلط لازم 401`);
+      }
+      // POST مقفولة كمان — بدون رمز ما بتوصل للمعالج أبداً
+      for (const p of ['/pause', '/test-chat']) {
+        const r = await realFetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا' }) });
+        assert.strictEqual(r.status, 401, `POST ${p} بدون رمز لازم 401`);
+      }
+      // /send-code مفتوح عمداً (دخول الهاتف من المتجر بيناديه بدون رمز) —
+      // رقم غلط بيرجع 400 من المعالج مش 401 من القفل
+      const sendBad = await realFetch(`${base}/send-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '12345' }) });
+      assert.strictEqual(sendBad.status, 400, '/send-code بدون رمز لازم يوصل للمعالج (400 مش 401)');
+      // /qr.png بدون رمز → 401 مش 404 (القفل قبل المعالج)
+      const png = await realFetch(`${base}/qr.png`);
+      assert.strictEqual(png.status, 401, '/qr.png بدون رمز لازم 401');
+      // برمز صح → 200 على مسار قراءة
+      const ok = await botFetch(`${base}/bot-state`);
+      assert.strictEqual(ok.status, 200);
+      assert.strictEqual((await ok.json()).ok, true);
+      // /health و /status مفتوحان بدون رمز
+      assert.strictEqual((await realFetch(`${base}/health`)).status, 200);
+      assert.strictEqual((await realFetch(`${base}/status`)).status, 200);
+      // /verify-code مفتوح بدون رمز (دخول الزبون من المتجر) — رقم غلط
+      // بيرجع 400 من المعالج مش 401 من القفل
+      const badPhone = await realFetch(`${base}/verify-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '12345', code: '123456' }) });
+      assert.strictEqual(badPhone.status, 400, '/verify-code بدون رمز لازم يوصل للمعالج (400 مش 401)');
+    } finally {
+      if (fs.existsSync(qrFile)) fs.rmSync(qrFile);
+      srv.close();
+    }
+  });
+
+  await check('قفل اللوحة: بدون PANEL_TOKEN مضبوط → 503 (مقفول مش مفتوح)', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const saved = process.env.PANEL_TOKEN;
+    try {
+      delete process.env.PANEL_TOKEN;
+      const r = await realFetch(`${base}/bot-state`);
+      assert.strictEqual(r.status, 503, 'بدون رمز مضبوط لازم 503 مش 200');
+      assert.strictEqual((await r.json()).reason, 'panel_auth_not_configured');
+      // والمسارات المفتوحة بتضل شغالة
+      assert.strictEqual((await realFetch(`${base}/health`)).status, 200);
+    } finally {
+      process.env.PANEL_TOKEN = saved;
+      srv.close();
+    }
+  });
+
+  await check('دخول اللوحة بحساب المدير: رمز جلسة صالح 24 ساعة، وغلط/منتهي → 401', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      clearAllPanelLoginAttempts();
+      // دخول صحيح → رمز جلسة
+      const login = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: TEST_ADMIN_LOGIN_ID, password: TEST_ADMIN_PASSWORD }) });
+      assert.strictEqual(login.status, 200, `دخول صحيح لازم 200 (وصل ${login.status})`);
+      const loginBody = await login.json();
+      assert.strictEqual(loginBody.ok, true);
+      assert.ok(typeof loginBody.token === 'string' && loginBody.token.length >= 32, 'ما رجع رمز جلسة');
+      assert.strictEqual(loginBody.expiresInSeconds, 24 * 3600, 'صلاحية الجلسة لازم 24 ساعة');
+      const tok = loginBody.token;
+      // رمز الجلسة بيفتح المسارات المقفولة
+      for (const p of ['/conversations', '/bot-state']) {
+        const r = await realFetch(`${base}${p}`, { headers: { Authorization: 'Bearer ' + tok } });
+        assert.strictEqual(r.status, 200, `${p} برمز جلسة لازم 200`);
+      }
+      const qr = await realFetch(`${base}/qr`, { headers: { Authorization: 'Bearer ' + tok } });
+      assert.ok([200, 404].includes(qr.status), `/qr برمز جلسة لازم يوصل للمعالج (وصل ${qr.status})`);
+      // كلمة مرور غلط → 401 بنفس رسالة اسم الدخول المش موجود (بلا تسريب)
+      const wrong = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: TEST_ADMIN_LOGIN_ID, password: 'غلط' }) });
+      assert.strictEqual(wrong.status, 401);
+      const wrongBody = await wrong.json();
+      const unknown = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: 'nobodyhere', password: 'غلط' }) });
+      assert.strictEqual(unknown.status, 401);
+      assert.strictEqual((await unknown.json()).error, wrongBody.error, 'رسالة الغلط لازم وحدة لاسم مش موجود وكلمة غلط');
+      // بيانات ناقصة → 400
+      const empty = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: TEST_ADMIN_LOGIN_ID }) });
+      assert.strictEqual(empty.status, 400);
+      // الرمز المنتهي → 401 (TTL قصير للاختبار)
+      setPanelTokenTtlMs(100);
+      const short = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: TEST_ADMIN_LOGIN_ID, password: TEST_ADMIN_PASSWORD }) });
+      assert.strictEqual(short.status, 200);
+      const shortTok = (await short.json()).token;
+      assert.strictEqual((await realFetch(`${base}/bot-state`, { headers: { Authorization: 'Bearer ' + shortTok } })).status, 200);
+      await new Promise((r) => setTimeout(r, 200));
+      assert.strictEqual((await realFetch(`${base}/bot-state`, { headers: { Authorization: 'Bearer ' + shortTok } })).status, 401, 'رمز جلسة منتهي لازم 401');
+      setPanelTokenTtlMs(24 * 3600 * 1000);
+      // والرمز الثابت (PANEL_TOKEN) لسا شغال
+      assert.strictEqual((await botFetch(`${base}/bot-state`)).status, 200);
+    } finally {
+      setPanelTokenTtlMs(24 * 3600 * 1000);
+      clearAllPanelLoginAttempts();
+      srv.close();
+    }
+  });
+
+  await check('دخول اللوحة: حد المحاولات (5/15 دقيقة) + حفظ رمز الجلسة وإعادة تحميله', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      clearAllPanelLoginAttempts();
+      // 5 محاولات غلط → 401، السادسة → 429
+      for (let i = 0; i < 5; i++) {
+        const r = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: TEST_ADMIN_LOGIN_ID, password: 'غلط' }) });
+        assert.strictEqual(r.status, 401, `المحاولة الغلط ${i + 1} لازم 401`);
+      }
+      const sixth = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: TEST_ADMIN_LOGIN_ID, password: 'غلط' }) });
+      assert.strictEqual(sixth.status, 429, 'المحاولة السادسة لازم 429');
+      assert.strictEqual((await sixth.json()).reason, 'rate_limited');
+      // حتى كلمة صح ما بتدخل وهي مقفولة
+      const correctBlocked = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: TEST_ADMIN_LOGIN_ID, password: TEST_ADMIN_PASSWORD }) });
+      assert.strictEqual(correctBlocked.status, 429, 'كلمة صح وهي مقفولة لازم 429');
+      clearPanelLoginFailures(TEST_ADMIN_LOGIN_ID);
+      // دخول صحيح بعد التصفير → رمز جلسة
+      const login = await realFetch(`${base}/panel-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loginId: TEST_ADMIN_LOGIN_ID, password: TEST_ADMIN_PASSWORD }) });
+      assert.strictEqual(login.status, 200);
+      const tok = (await login.json()).token;
+      assert.strictEqual((await realFetch(`${base}/bot-state`, { headers: { Authorization: 'Bearer ' + tok } })).status, 200);
+      // الحفظ: صف bot_settings id=2 فيه هاش الرمز بس — مش الرمز نفسه
+      const savedRow = fakeSettingsRows[2];
+      assert.ok(savedRow && savedRow.replies && Array.isArray(savedRow.replies.panel_tokens), 'رمز الجلسة ما انحفظ بصف id=2');
+      const entry = savedRow.replies.panel_tokens.find((t) => t.hash === sha256Hex(tok));
+      assert.ok(entry, 'هاش الرمز مش موجود بالحفظ');
+      assert.ok(!JSON.stringify(savedRow.replies).includes(tok), 'الرمز نفسه انحفظ بقاعدة البيانات!');
+      // إعادة التحميل من قاعدة البيانات بعد مسح الذاكرة
+      clearIssuedPanelTokens();
+      assert.strictEqual((await realFetch(`${base}/bot-state`, { headers: { Authorization: 'Bearer ' + tok } })).status, 401, 'بعد مسح الذاكرة لازم 401 قبل إعادة التحميل');
+      const reloaded = await loadPanelTokens();
+      assert.strictEqual(reloaded.ok, true);
+      assert.ok(reloaded.count >= 1, 'إعادة التحميل ما رجعت رموز');
+      assert.strictEqual((await realFetch(`${base}/bot-state`, { headers: { Authorization: 'Bearer ' + tok } })).status, 200, 'بعد إعادة التحميل لازم 200');
+    } finally {
+      clearAllPanelLoginAttempts();
+      srv.close();
+    }
+  });
+
+  await check('قفل اللوحة + CORS: أصل غريب ما بياخد سماح، وأصل المتجر و localhost بياخدوا', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      // preflight من أصل غريب → 204 بدون Access-Control-Allow-Origin
+      const evil = await realFetch(`${base}/bot-state`, { method: 'OPTIONS', headers: { Origin: 'https://evil.example.com', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization' } });
+      assert.strictEqual(evil.headers.get('access-control-allow-origin'), null, 'أصل غريب ما لازم ياخد سماح CORS');
+      // GET عادي من أصل غريب → بلا ترويسة سماح (المتصفح بيحجب الرد)
+      const evilGet = await realFetch(`${base}/status`, { headers: { Origin: 'https://evil.example.com' } });
+      assert.strictEqual(evilGet.headers.get('access-control-allow-origin'), null);
+      // أصل المتجر → مسموح
+      const store = await realFetch(`${base}/status`, { headers: { Origin: 'https://00dust81-hub.github.io' } });
+      assert.strictEqual(store.headers.get('access-control-allow-origin'), 'https://00dust81-hub.github.io');
+      // localhost → مسموح (للاختبارات)
+      const local = await realFetch(`${base}/status`, { headers: { Origin: 'http://localhost:3000' } });
+      assert.strictEqual(local.headers.get('access-control-allow-origin'), 'http://localhost:3000');
+      // preflight من أصل المتجر → 204 مع السماح
+      const storePre = await realFetch(`${base}/bot-state`, { method: 'OPTIONS', headers: { Origin: 'https://00dust81-hub.github.io', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization' } });
+      assert.strictEqual(storePre.status, 204);
+      assert.strictEqual(storePre.headers.get('access-control-allow-origin'), 'https://00dust81-hub.github.io');
+    } finally {
       srv.close();
     }
   });
@@ -745,28 +960,28 @@ async function check(name, fn) {
         return fakeSupabase(url, opts);
       };
       try {
-        const first = await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t1' }) });
+        const first = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t1' }) });
         assert.strictEqual(first.status, 200);
         const f = await first.json();
         assert.ok(f.reply.includes('د. صلاح زعرب'), `الرد الأول: ${f.reply}`);
 
         // (v1.3.1) تاني «مرحبا» → الترحيب مع الخيارات من جديد، بدون أسئلة
-        const second = await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t1' }) });
+        const second = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t1' }) });
         const s = await second.json();
         assert.ok(s.reply.includes('1. فإنك بأعيننا'), `الرد التاني لازم يكون الترحيب مع الخيارات: ${s.reply}`);
         assert.ok(!s.reply.includes('؟'), 'الترحيب ما لازم يسأل الزبون');
 
         // جلسة جديدة → الترحيب من جديد
-        const fresh = await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t2' }) });
+        const fresh = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t2' }) });
         assert.ok((await fresh.json()).reply.includes('د. صلاح زعرب'));
 
         // رسالة فاضية → 400
-        const empty = await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '   ', sessionId: 'panel-t1' }) });
+        const empty = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '   ', sessionId: 'panel-t1' }) });
         assert.strictEqual(empty.status, 400);
 
         // /test-chat ما بيسجّل بجدول المحادثات
         const before = fakeMessages.length;
-        await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'الكتب', sessionId: 'panel-t1' }) });
+        await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'الكتب', sessionId: 'panel-t1' }) });
         assert.strictEqual(fakeMessages.length, before, 'محادثة الاختبار لازم ما تتسجّل');
       } finally {
         globalThis.fetch = saved;
@@ -794,7 +1009,7 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const res = await realFetch(`${base}/conversations`);
+      const res = await botFetch(`${base}/conversations`);
       assert.strictEqual(res.status, 200);
       const body = await res.json();
       assert.strictEqual(body.conversations.length, 1);
@@ -819,7 +1034,7 @@ async function check(name, fn) {
     try {
       sent.length = 0;
       fakeMessages.length = 0;
-      const p = await realFetch(`${base}/pause`, { method: 'POST' });
+      const p = await botFetch(`${base}/pause`, { method: 'POST' });
       assert.strictEqual(p.status, 200);
       const pb = await p.json();
       assert.strictEqual(pb.paused, true);
@@ -831,7 +1046,7 @@ async function check(name, fn) {
       assert.strictEqual(fakeMessages.length, 1, 'الرسالة لازم تتسجل حتى والبوت موقوف');
       assert.strictEqual(fakeMessages[0].direction, 'in');
 
-      const r = await realFetch(`${base}/resume`, { method: 'POST' });
+      const r = await botFetch(`${base}/resume`, { method: 'POST' });
       assert.strictEqual((await r.json()).paused, false);
 
       await handleIncoming({ key: { remoteJid: '970599777777@s.whatsapp.net', fromMe: false }, message: { conversation: 'الكتب' } });
@@ -840,7 +1055,7 @@ async function check(name, fn) {
       assert.ok(sent[0].body.includes('فإنك بأعيننا'));
     } finally {
       // لو فشل الاختبار بنص الطريق، رجّع البوت شغال عشان ما يأثر على باقي الاختبارات
-      try { await realFetch(`${base}/resume`, { method: 'POST' }); } catch { /* ignore */ }
+      try { await botFetch(`${base}/resume`, { method: 'POST' }); } catch { /* ignore */ }
       srv.close();
     }
   });
@@ -850,7 +1065,7 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const post = async (body) => realFetch(`${base}/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const post = async (body) => botFetch(`${base}/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       // جسم مش كائن
       assert.strictEqual((await post({})).status, 400);
       assert.strictEqual((await post({ replies: 'hello' })).status, 400);
@@ -876,23 +1091,23 @@ async function check(name, fn) {
       assert.strictEqual(okBody.persisted, true);
 
       // الترحيب الجديد شغال فوراً بمحادثة الاختبار
-      const t = await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-cfg' }) });
+      const t = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-cfg' }) });
       assert.ok((await t.json()).reply.includes('متجرنا الجديد'));
 
       // السعر الجديد شغال + حقائق الذكاء اتزامنت
-      const pr = await realFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'كم سعر كتاب فإنك بأعيننا', sessionId: 'panel-cfg2' }) });
+      const pr = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'كم سعر كتاب فإنك بأعيننا', sessionId: 'panel-cfg2' }) });
       assert.ok((await pr.json()).reply.includes('9 شيكل'));
 
       // /config بيرجع الردود الفعّالة
-      const cfg = await realFetch(`${base}/config`);
+      const cfg = await botFetch(`${base}/config`);
       const cfgBody = await cfg.json();
       assert.strictEqual(cfgBody.replies.greeting, 'أهلاً فيك بمتجرنا الجديد 🌿');
       assert.ok(cfgBody.replies.ai.facts.includes('9 شيكل'), 'حقائق الذكاء لازم تتزامن مع السعر الجديد');
 
       // /reload بيقرا من الستب الوهمي وبيضل الترحيب الجديد
-      const rel = await realFetch(`${base}/reload`, { method: 'POST' });
+      const rel = await botFetch(`${base}/reload`, { method: 'POST' });
       assert.strictEqual((await rel.json()).reloaded, true);
-      const cfg2 = await realFetch(`${base}/config`);
+      const cfg2 = await botFetch(`${base}/config`);
       assert.strictEqual((await cfg2.json()).replies.greeting, 'أهلاً فيك بمتجرنا الجديد 🌿');
 
       // رجّع الردود الأصلية عشان ما تأثر على باقي الاختبارات
@@ -908,7 +1123,7 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const res = await realFetch(`${base}/bot-state`);
+      const res = await botFetch(`${base}/bot-state`);
       assert.strictEqual(res.status, 200);
       const b = await res.json();
       assert.strictEqual(b.ok, true);
@@ -929,7 +1144,7 @@ async function check(name, fn) {
     const authDir = path.join(__dirname, 'auth_info_test_tmp');
     try {
       // بدون confirm → 400
-      const noConfirm = await realFetch(`${base}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+      const noConfirm = await botFetch(`${base}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
       assert.strictEqual(noConfirm.status, 400);
       assert.strictEqual((await noConfirm.json()).reason, 'confirm_required');
 
@@ -937,7 +1152,7 @@ async function check(name, fn) {
       fs.mkdirSync(authDir, { recursive: true });
       fs.writeFileSync(path.join(authDir, 'creds.json'), '{}');
 
-      const stopRes = await realFetch(`${base}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
+      const stopRes = await botFetch(`${base}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
       assert.strictEqual(stopRes.status, 200);
       const stopBody = await stopRes.json();
       assert.strictEqual(stopBody.ok, true);
@@ -945,7 +1160,7 @@ async function check(name, fn) {
       assert.ok(stopBody.message.includes('ربط جديد'), `رسالة الإيقاف لازم تذكر الربط الجديد: ${stopBody.message}`);
       assert.ok(!fs.existsSync(authDir), 'مجلد الجلسة لازم ينمسح بعد الإيقاف');
 
-      const st = await realFetch(`${base}/status`);
+      const st = await botFetch(`${base}/status`);
       assert.strictEqual((await st.json()).state, 'logged-out');
     } finally {
       if (fs.existsSync(authDir)) fs.rmSync(authDir, { recursive: true, force: true });
@@ -1019,25 +1234,25 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const listRes = await realFetch(`${base}/appointments`);
+      const listRes = await botFetch(`${base}/appointments`);
       assert.strictEqual(listRes.status, 200);
       const listBody = await listRes.json();
       assert.strictEqual(listBody.appointments.length, 1);
       assert.strictEqual(listBody.appointments[0].name, 'أحمد');
       assert.ok(!JSON.stringify(listBody).includes('970599123456'), 'الرقم الكامل ظهر في الرد!');
 
-      const badId = await realFetch(`${base}/appointments/abc/contacted`, { method: 'POST' });
+      const badId = await botFetch(`${base}/appointments/abc/contacted`, { method: 'POST' });
       assert.strictEqual(badId.status, 400);
-      const missing = await realFetch(`${base}/appointments/999/contacted`, { method: 'POST' });
+      const missing = await botFetch(`${base}/appointments/999/contacted`, { method: 'POST' });
       assert.strictEqual(missing.status, 404);
 
       const id = listBody.appointments[0].id;
-      const okRes = await realFetch(`${base}/appointments/${id}/contacted`, { method: 'POST' });
+      const okRes = await botFetch(`${base}/appointments/${id}/contacted`, { method: 'POST' });
       assert.strictEqual(okRes.status, 200);
       assert.strictEqual((await okRes.json()).contacted, true);
       assert.strictEqual(fakeAppointments[0].status, 'contacted');
 
-      const st = await realFetch(`${base}/bot-state`);
+      const st = await botFetch(`${base}/bot-state`);
       const sb = await st.json();
       assert.strictEqual(sb.appointmentsNew, 0, 'بعد التواصل ما لازم يضل طلبات جديدة');
     } finally {
@@ -1242,7 +1457,7 @@ async function check(name, fn) {
     const srv = app.listen(0);
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
-    const post = (mask) => realFetch(`${base}/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mask }) });
+    const post = (mask) => botFetch(`${base}/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mask }) });
     try {
       sent.length = 0;
       const okRes = await post('8777');
@@ -1368,21 +1583,21 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const listRes = await realFetch(`${base}/purchases`);
+      const listRes = await botFetch(`${base}/purchases`);
       assert.strictEqual(listRes.status, 200);
       const listBody = await listRes.json();
       assert.strictEqual(listBody.purchases.length, 1);
       assert.strictEqual(listBody.purchases[0].book_title, 'ملامح غزة ونهاية إسرائيل');
       assert.ok(!JSON.stringify(listBody).includes('970599123456'), 'الرقم الكامل ظهر في الرد!');
 
-      const badId = await realFetch(`${base}/purchases/abc/confirm`, { method: 'POST' });
+      const badId = await botFetch(`${base}/purchases/abc/confirm`, { method: 'POST' });
       assert.strictEqual(badId.status, 400);
-      const missing = await realFetch(`${base}/purchases/999/confirm`, { method: 'POST' });
+      const missing = await botFetch(`${base}/purchases/999/confirm`, { method: 'POST' });
       assert.strictEqual(missing.status, 404);
 
       const id = listBody.purchases[0].id;
       sent.length = 0;
-      const okRes = await realFetch(`${base}/purchases/${id}/confirm`, { method: 'POST' });
+      const okRes = await botFetch(`${base}/purchases/${id}/confirm`, { method: 'POST' });
       assert.strictEqual(okRes.status, 200);
       assert.strictEqual((await okRes.json()).confirmed, true);
       assert.strictEqual(fakePurchases[0].status, 'awaiting_code');
@@ -1402,7 +1617,7 @@ async function check(name, fn) {
       assert.strictEqual(fakePurchases[0].status, 'done');
       assert.strictEqual(fakePurchases[0].site_code, '1234567890');
 
-      const st = await realFetch(`${base}/bot-state`);
+      const st = await botFetch(`${base}/bot-state`);
       const sb = await st.json();
       assert.strictEqual(sb.purchasesAwaiting, 0, 'بعد التأكيد ما لازم يضل طلبات بانتظار');
     } finally {
@@ -1458,21 +1673,21 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const listRes = await realFetch(`${base}/maintenance`);
+      const listRes = await botFetch(`${base}/maintenance`);
       assert.strictEqual(listRes.status, 200);
       const listBody = await listRes.json();
       assert.strictEqual(listBody.tickets.length, 1);
       assert.strictEqual(listBody.tickets[0].code, '1234567890');
       assert.ok(!JSON.stringify(listBody).includes('970599777888'), 'الرقم الكامل ظهر في الرد!');
 
-      const badId = await realFetch(`${base}/maintenance/abc/fixed`, { method: 'POST' });
+      const badId = await botFetch(`${base}/maintenance/abc/fixed`, { method: 'POST' });
       assert.strictEqual(badId.status, 400);
-      const missing = await realFetch(`${base}/maintenance/999/fixed`, { method: 'POST' });
+      const missing = await botFetch(`${base}/maintenance/999/fixed`, { method: 'POST' });
       assert.strictEqual(missing.status, 404);
 
       const id = listBody.tickets[0].id;
       sent.length = 0;
-      const okRes = await realFetch(`${base}/maintenance/${id}/fixed`, { method: 'POST' });
+      const okRes = await botFetch(`${base}/maintenance/${id}/fixed`, { method: 'POST' });
       assert.strictEqual(okRes.status, 200);
       assert.strictEqual((await okRes.json()).fixed, true);
       assert.strictEqual(fakeMaintenance[0].status, 'fixed');
@@ -1482,12 +1697,12 @@ async function check(name, fn) {
 
       // إعادة الإصلاح لنفس التذكرة → already:true وبدون رسالة تانية
       sent.length = 0;
-      const again = await realFetch(`${base}/maintenance/${id}/fixed`, { method: 'POST' });
+      const again = await botFetch(`${base}/maintenance/${id}/fixed`, { method: 'POST' });
       assert.strictEqual(again.status, 200);
       assert.strictEqual((await again.json()).already, true);
       assert.strictEqual(sent.length, 0, 'لازم ما تنبعت رسالة تانية');
 
-      const st = await realFetch(`${base}/bot-state`);
+      const st = await botFetch(`${base}/bot-state`);
       const sb = await st.json();
       assert.strictEqual(sb.maintenanceNew, 0, 'بعد الإصلاح ما لازم يضل تذاكر جديدة');
     } finally {
@@ -1540,7 +1755,7 @@ async function check(name, fn) {
     }
   });
 
-  await check('v1.4.1: اللوحة — قسم «إدارة المتجر» + صيانة «لسند» + ما في أي بيانات دخول', async () => {
+  await check('v1.4.1 + C1: اللوحة — قسم «إدارة المتجر» + صيانة «لسند» + دخول بحساب المدير', async () => {
     const panelPath = path.join(__dirname, 'bot-panel', 'index.html');
     const panel = fs.readFileSync(panelPath, 'utf8');
     assert.ok(panel.includes('🏪 إدارة المتجر'), 'اللوحة ما فيها قسم إدارة المتجر');
@@ -1548,11 +1763,24 @@ async function check(name, fn) {
     assert.ok(panel.includes("'_blank'"), 'رابط إدارة المتجر لازم يفتح بتبويب جديد');
     assert.ok(panel.includes('🔧 الصيانة — لسند'), 'قسم الصيانة مش موسوم «لسند»');
     assert.ok(panel.includes('لسند</span>'), 'تذاكر الصيانة مش موسومة «لسند»');
-    // ما في أي بيانات دخول باللوحة أبداً — لا كلمة مرور ولا إيميل ولا توكن
-    assert.ok(!/type\s*=\s*["']password["']/i.test(panel), 'اللوحة فيها حقل كلمة مرور!');
-    assert.ok(!/password/i.test(panel), 'اللوحة فيها كلمة password!');
+    // دخول اللوحة (C1): نموذج دخول بحساب المدير — حقل كلمة مرور واحد بس،
+    // بيروح لسيرفر البوت نفسه (POST /panel-login) وما بينحفظ أبداً
+    // (لا localStorage ولا أي مكان). ما في إيميل ولا توكن مكتوب بالصفحة.
+    const pwFields = panel.match(/type\s*=\s*["']password["']/gi) || [];
+    assert.strictEqual(pwFields.length, 1, `لازم حقل كلمة مرور واحد بس (لقيت ${pwFields.length})`);
+    assert.ok(panel.includes('id="panelLoginPassword"'), 'حقل كلمة مرور الدخول مش موجود');
+    assert.ok(panel.includes('id="panelLoginId"'), 'حقل اسم دخول المدير مش موجود');
+    assert.ok(panel.includes("'/panel-login'"), 'الدخول لازم ينادي /panel-login');
+    assert.ok(panel.includes('panelLogin()'), 'دالة الدخول مش موجودة');
+    // كلمة المرور ما بتتخزن: localStorage.setItem وحدة بس (رمز الجلسة)
+    const setItems = panel.match(/localStorage\.setItem/g) || [];
+    assert.strictEqual(setItems.length, 1, 'localStorage.setItem لازم مرة وحدة بس (رمز الجلسة)');
     assert.ok(!/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(panel), 'اللوحة فيها إيميل!');
-    assert.ok(!/token\s*[:=]/i.test(panel), 'اللوحة فيها توكن!');
+    // ما في توكن مكتوب بالصفحة: ما في نص سداسي عشري طويل (قيمة رمز)
+    assert.ok(!/["'][A-Fa-f0-9]{32,}["']/.test(panel), 'اللوحة فيها قيمة رمز مكتوبة!');
+    assert.ok(panel.includes('id="panelTokenInput"'), 'حقل لصق رمز اللوحة (البديل) مش موجود');
+    assert.ok(panel.includes('zrb-bot-panel-token'), 'مفتاح تخزين رمز اللوحة مش موجود');
+    assert.ok(panel.includes("Authorization"), 'اللوحة ما بتبعت ترويسة المصادقة');
   });
 
   await check('affiliates: GET /referrals — نقرات روابط المسوّقين + فلترة بـ ref + حد limit', async () => {
@@ -1571,7 +1799,7 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const allRes = await realFetch(`${base}/referrals`);
+      const allRes = await botFetch(`${base}/referrals`);
       assert.strictEqual(allRes.status, 200);
       const all = await allRes.json();
       assert.strictEqual(all.ok, true);
@@ -1581,17 +1809,17 @@ async function check(name, fn) {
       // الأحدث أولاً
       assert.strictEqual(all.referrals[0].ref_code, 'ZR-BBBBBB');
 
-      const oneRes = await realFetch(`${base}/referrals?ref=ZR-AAAAAA`);
+      const oneRes = await botFetch(`${base}/referrals?ref=ZR-AAAAAA`);
       const one = await oneRes.json();
       assert.strictEqual(one.total, 2);
       assert.ok(one.referrals.every((r) => r.ref_code === 'ZR-AAAAAA'));
 
-      const limRes = await realFetch(`${base}/referrals?limit=1`);
+      const limRes = await botFetch(`${base}/referrals?limit=1`);
       const lim = await limRes.json();
       assert.strictEqual(lim.referrals.length, 1);
       assert.strictEqual(lim.total, 1);
 
-      const noneRes = await realFetch(`${base}/referrals?ref=ZR-ZZZZZZ`);
+      const noneRes = await botFetch(`${base}/referrals?ref=ZR-ZZZZZZ`);
       const none = await noneRes.json();
       assert.strictEqual(none.total, 0);
       assert.deepStrictEqual(none.byRef, {});
@@ -1841,17 +2069,17 @@ async function check(name, fn) {
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
-      const listRes = await realFetch(`${base}/book-requests`);
+      const listRes = await botFetch(`${base}/book-requests`);
       assert.strictEqual(listRes.status, 200);
       const listBody = await listRes.json();
       assert.strictEqual(listBody.requests.length, 2);
       assert.ok(!JSON.stringify(listBody).includes('970599000106'), 'الرقم الكامل ظهر في الرد!');
-      const badId = await realFetch(`${base}/book-requests/abc/confirm`, { method: 'POST' });
+      const badId = await botFetch(`${base}/book-requests/abc/confirm`, { method: 'POST' });
       assert.strictEqual(badId.status, 400);
-      const missing = await realFetch(`${base}/book-requests/999/confirm`, { method: 'POST' });
+      const missing = await botFetch(`${base}/book-requests/999/confirm`, { method: 'POST' });
       assert.strictEqual(missing.status, 404);
       sent.length = 0;
-      const okRes = await realFetch(`${base}/book-requests/${id}/confirm`, { method: 'POST' });
+      const okRes = await botFetch(`${base}/book-requests/${id}/confirm`, { method: 'POST' });
       assert.strictEqual(okRes.status, 200);
       assert.strictEqual((await okRes.json()).confirmed, true);
       assert.strictEqual(fakeBookRequests.find((r) => r.id === id).status, 'confirmed');
@@ -1859,11 +2087,11 @@ async function check(name, fn) {
       assert.strictEqual(sent[0].jid, jid);
       assert.ok(sent[0].body.includes('تم تأكيد طلب كتابك'), `الرسالة: ${sent[0].body}`);
       // تأكيد تاني → already
-      const againRes = await realFetch(`${base}/book-requests/${id}/confirm`, { method: 'POST' });
+      const againRes = await botFetch(`${base}/book-requests/${id}/confirm`, { method: 'POST' });
       assert.strictEqual((await againRes.json()).already, true);
       // waiting — بلا رسالة للزبون
       sent.length = 0;
-      const waitRes = await realFetch(`${base}/book-requests/${id2}/waiting`, { method: 'POST' });
+      const waitRes = await botFetch(`${base}/book-requests/${id2}/waiting`, { method: 'POST' });
       assert.strictEqual(waitRes.status, 200);
       assert.strictEqual(fakeBookRequests.find((r) => r.id === id2).status, 'waiting');
       assert.strictEqual(sent.length, 0, 'waiting ما لازم يبعت رسالة');
