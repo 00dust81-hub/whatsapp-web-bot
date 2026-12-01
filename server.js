@@ -185,9 +185,9 @@ function syncFacts(r) {
   }).join('\n');
   r.ai = r.ai || {};
   r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، أو بنك فلسطين (رقم الحساب بيبعته أحمد على الواتساب — لا تخترع رقم حساب أبداً)؛ ثم إرسال صورة وصل الدفع على الواتساب، والبوت بيأكّد بس وصول الصورة — أحمد بيأكّد الدفع بنفسه.
-الشراء الموجَّه: الزبون بيقول «بدي اشتري» → البوت بيسأله «هل تريد حجز كتابك وشرائه؟» وبيعرض الكتب مرقّمة → بيختار رقم → بيختار طريقة الدفع (1 جوال باي / 2 بال بي / 3 بنك فلسطين) → بيحوّل → بيقول «تم التحويل» → بيبعت صورة الوصل → أحمد بيأكّد الدفع من اللوحة → البوت بيبعت للزبون رسالة إتمام فيها شفرة الطلب (ZR-XXXXXX) ورابط المتجر. البوت ما بيسأل الزبون عن أي شفرة أبداً.
-شفرة الطلب: كل طلب مكتمل بياخد شفرة قصيرة من السيرفر (ZR-XXXXXX — مثال ZR-ABC234) — بتتولد تلقائياً لما يوصل الوصل، وبتظهر بلوحة أحمد، وهو بيبعتها للزبون برسالة الإتمام بعد ما يأكّد الدفع. الزبون ما بينسأل عن أي شفرة أبداً.
-الصيانة: إذا قال الزبون عنده مشكلة في الموقع أو الكتاب ما وصله → البوت بيسجّل تذكرة صيانة لسند (الدعم) مباشرة من وصف المشكلة، بدون ما يسأله عن أي شفرة → سند بيفحص حسابه وبيصلّحها → البوت بيبعت «تم الإصلاح ✅» بس لما يضغط «تم الإصلاح» باللوحة. البوت ما بيدّعي أبداً إنه صلّح شي أو فحص حساب بنفسه.\nالتسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nطلب كتاب مش موجود: إذا سأل الزبون عن كتاب مش من كتب المتجر السبعة، قله «لسا لا يوجد، ولكن اكتب اسم الكتاب ونحن نعملك ياه» — وبعدين اسأله عن اسم الكتاب، وبعدين اسمه — وبعدها قله «تم استلام طلبك يرجى الانتظار» (والطلب بينحفظ مع شفرة طلب مولّدة تلقائياً ZR-XXXXXX) وبعدين قله يبعت نصف المبلغ للكتاب أو جزء منه على جوال باي أو بال بي على الرقم 0599624258 ويبعت صورة الوصل. البوت ما بيأكّد أي دفع أبداً — أحمد بيأكّد الدفع بنفسه.\nاقتراح «ادخل واكتشف الكتب»: البوت بيعرضه للزبون مرة أو مرتين بس بكل محادثة، وبعدين بيختفي — لا تكرره بكل رد.\nتحويل لصاحب المتجر: إذا طلب الزبون يحكي مع صاحب المتجر، البوت بيقول «جاري» وبيسكت — وإذا أحمد ما رد خلال 5 دقائق، البوت بيرجع يرد على الزبون تلقائياً.\nالرد على مدار الساعة (24/7).`;
+الشراء الموجَّه: الزبون بيقول «بدي اشتري» → البوت بيسأله «هل تريد حجز كتابك وشرائه؟» وبيعرض الكتب مرقّمة → بيختار رقم → بيختار طريقة الدفع (1 جوال باي / 2 بال بي / 3 بنك فلسطين) → بيحوّل → بيقول «تم التحويل» → بيبعت صورة الوصل → أحمد بيأكّد الدفع من اللوحة → البوت بيبعت للزبون رسالة إتمام فيها شفرة الكتاب (ZR-XXXXXX) ورابط المتجر. البوت ما بيسأل الزبون عن أي شفرة أبداً.
+شفرة الكتاب: كل طلب مكتمل بياخد شفرة قصيرة من السيرفر (ZR-XXXXXX — مثال ZR-ABC234) — بتتولد تلقائياً لما يوصل الوصل، وبتظهر بلوحة أحمد، وهو بيبعتها للزبون برسالة الإتمام بعد ما يأكّد الدفع. الزبون ما بينسأل عن أي شفرة أبداً.
+الصيانة: إذا قال الزبون عنده مشكلة في الموقع أو الكتاب ما وصله → البوت بيسجّل تذكرة صيانة لسند (الدعم) مباشرة من وصف المشكلة، بدون ما يسأله عن أي شفرة → سند بيفحص حسابه وبيصلّحها → البوت بيبعت «تم الإصلاح ✅» بس لما يضغط «تم الإصلاح» باللوحة. البوت ما بيدّعي أبداً إنه صلّح شي أو فحص حساب بنفسه.\nالتسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nطلب كتاب مش موجود: إذا سأل الزبون عن كتاب مش من كتب المتجر السبعة، قله «لسا لا يوجد، ولكن اكتب اسم الكتاب ونحن نعملك ياه» — وبعدين اسأله عن اسم الكتاب، وبعدين اسمه — وبعدها قله «تم استلام طلبك يرجى الانتظار» (والطلب بينحفظ مع شفرة كتاب مولّدة تلقائياً ZR-XXXXXX) وبعدين قله يبعت نصف المبلغ للكتاب أو جزء منه على جوال باي أو بال بي على الرقم 0599624258 ويبعت صورة الوصل. البوت ما بيأكّد أي دفع أبداً — أحمد بيأكّد الدفع بنفسه.\nاقتراح «ادخل واكتشف الكتب»: البوت بيعرضه للزبون مرة أو مرتين بس بكل محادثة، وبعدين بيختفي — لا تكرره بكل رد.\nتحويل لصاحب المتجر: إذا طلب الزبون يحكي مع صاحب المتجر، البوت بيقول «جاري» وبيسكت — وإذا أحمد ما رد خلال 5 دقائق، البوت بيرجع يرد على الزبون تلقائياً.\nالرد على مدار الساعة (24/7).`;
   if (r.replies && typeof r.replies.coupon === 'string') {
     // حدّث كود الكوبون ونسبة الخصم بالنص إذا كانوا بالصيغة المعروفة
     r.replies.coupon = r.replies.coupon
@@ -747,7 +747,7 @@ function parseSiteCode(text) {
   return digits.length === 10 ? digits : null;
 }
 
-// (v1.5.4) شفرة الطلب — كود قصير بيولّده السيرفر لكل طلب مكتمل، على
+// (v1.5.4) شفرة الكتاب — كود قصير بيولّده السيرفر لكل طلب مكتمل، على
 // نمط رموز الإحالة ZR-XXXXXX (6 أحرف من مجموعة كروكفورد بدون حروف
 // ملتبسة: بلا I و L و O و U). بتتولد لما يوصل الوصل (شراء) أو لما
 // ينحفظ الطلب (طلب كتاب)، وبتنحفظ بعمود site_code الموجود أصلاً —
@@ -775,7 +775,7 @@ function resolveOrderCode(codeInput, stored) {
   if (input) {
     const normalized = normalizeOrderCode(input);
     if (!normalized) {
-      throw Object.assign(new Error('شفرة الطلب مش صحيحة — لازم تكون على شكل ZR-XXXXXX (6 أحرف).'), { status: 400, code: 'invalid_code' });
+      throw Object.assign(new Error('شفرة الكتاب مش صحيحة — لازم تكون على شكل ZR-XXXXXX (6 أحرف).'), { status: 400, code: 'invalid_code' });
     }
     return normalized;
   }
@@ -1095,7 +1095,7 @@ async function buildReplyInner(rawText, sender, store, session) {
           session._withImage = false;
           session.state = 'awaiting_confirm';
           if (isRealSender && p.id) {
-            // (v1.5.4) الطلب اكتمل من جهة الزبون — شفرة الطلب بتتولد
+            // (v1.5.4) الطلب اكتمل من جهة الزبون — شفرة الكتاب بتتولد
             // هلأ وبتنحفظ مع الطلب (عمود site_code الموجود).
             if (!p.siteCode) p.siteCode = generateOrderCode();
             await updatePurchase(p.id, { status: 'awaiting_confirm', site_code: p.siteCode });
@@ -1119,7 +1119,7 @@ async function buildReplyInner(rawText, sender, store, session) {
     }
     // بانتظار تأكيد أحمد: أي رسالة → تذكير قصير (التأكيد بس من اللوحة)
     // (v1.5.4) ما عاد في أي خطوة شفرة بعد هون — التأكيد من اللوحة
-    // بيبعت رسالة الإتمام مع شفرة الطلب مباشرة.
+    // بيبعت رسالة الإتمام مع شفرة الكتاب مباشرة.
     if (session.state === 'awaiting_confirm') {
       return S.purchaseWaitingConfirm;
     }
@@ -1237,7 +1237,7 @@ async function buildReplyInner(rawText, sender, store, session) {
   if (/(عندي مشكله|في مشكله|مشكله في الموقع|مشكلة في الموقع|الموقع مش شغال|الموقع معطل|الكتاب ما وصلني|ما وصلني الكتاب|في عطل|عطل في الموقع|مشكله|site (is )?not working|website (is )?not working|my book (didn.t|did not) arrive|book didn.t arrive)/.test(text)) {
     // (v1.5.4) بلا أي سؤال شفرة: التذكرة بتنحفظ هلأ مباشرة من وصف
     // المشكلة (code = '' — العمود NOT NULL — والتذكرة تذكرة دعم مش
-    // طلب، فما إلها شفرة طلب).
+    // طلب، فما إلها شفرة كتاب).
     if (isRealSender) await saveMaintenance(maskJid(sender), '', String(rawText || '').slice(0, 200));
     session.state = 'idle';
     return S.maintSaved;
@@ -1655,7 +1655,7 @@ async function countAppointmentsNew() {
 // (v1.4.0) الطلبات — جدول bot_purchases (آخر 4 أرقام بس،
 // الرقم الكامل ما بينحفظ أبداً). الحالات: awaiting_transfer /
 // awaiting_receipt / awaiting_confirm / awaiting_code / done / cancelled.
-// site_code = شفرة الطلب (ZR-XXXXXX) — بتتولد لما يوصل الوصل،
+// site_code = شفرة الكتاب (ZR-XXXXXX) — بتتولد لما يوصل الوصل،
 // وبتنبعت للزبون برسالة الإتمام بعد تأكيد أحمد من اللوحة.
 async function savePurchase(senderMask, bookN, bookTitle, method, bankNeeded) {
   if (!sbConfigured()) return null;
@@ -1718,6 +1718,17 @@ async function fetchPurchaseById(id) {
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
 }
 
+// (v1.5.5) طلبات شراء إلها شفرة كتاب معينة — لفحص الشفرة من اللوحة.
+async function fetchPurchasesByCode(code) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_purchases?select=id,sender_mask,book_n,book_title,method,status,site_code,bank_needed,created_at&site_code=eq.${encodeURIComponent(code)}&order=created_at.desc&limit=1`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة الطلبات من قاعدة البيانات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
 // (affiliates) نقرات روابط المسوّقين — جدول affiliate_clicks.
 // refCode اختياري (تصفية مسوّق واحد)، limit افتراضي 100 وأقصى 500.
 async function fetchReferrals(refCode, limit = 100) {
@@ -1749,7 +1760,7 @@ async function countPurchasesAwaitingConfirm() {
 
 // (v1.4.0) الصيانة — جدول bot_maintenance (آخر 4 أرقام بس).
 // code = '' دايماً من v1.5.4 (الزبون ما بينسأل عن شفرة — التذكرة
-// تذكرة دعم مش طلب، فما إلها شفرة طلب)؛ problem = وصف المشكلة
+// تذكرة دعم مش طلب، فما إلها شفرة كتاب)؛ problem = وصف المشكلة
 // بكلام الزبون، status 'new' (بانتظار الفحص) أو 'fixed' (تم الإصلاح من سند).
 async function saveMaintenance(senderMask, code, problem) {
   if (!sbConfigured()) return null;
@@ -1891,6 +1902,17 @@ async function fetchBookRequestById(id) {
   if (!res.ok) return null;
   const rows = await res.json().catch(() => []);
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+// (v1.5.5) طلبات كتب إلها شفرة كتاب معينة — لفحص الشفرة من اللوحة.
+async function fetchBookRequestsByCode(code) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/bot_book_requests?select=id,sender_mask,name,site_code,book_title,status,created_at&site_code=eq.${encodeURIComponent(code)}&order=created_at.desc&limit=1`,
+    { headers: sbHeaders() }
+  );
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة طلبات الكتب من قاعدة البيانات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
 }
 
 // عدد طلبات الكتب الجديدة (بانتظار العربون) — للوحة التحكم.
@@ -2287,7 +2309,7 @@ async function handlePurchaseReceipt(jid, session) {
     session._imageMsg = null;
   }
   if (String(jid || '').includes('@s.whatsapp.net') && p.id) {
-    // (v1.5.4) الطلب اكتمل من جهة الزبون — شفرة الطلب بتتولد هلأ
+    // (v1.5.4) الطلب اكتمل من جهة الزبون — شفرة الكتاب بتتولد هلأ
     // وبتنحفظ مع الطلب (عمود site_code الموجود).
     if (!p.siteCode) p.siteCode = generateOrderCode();
     await updatePurchase(p.id, { status: 'awaiting_confirm', site_code: p.siteCode });
@@ -2742,6 +2764,64 @@ app.get('/purchases', async (_req, res) => {
   }
 });
 
+// (v1.5.5) فحص شفرة كتاب من اللوحة — للقراءة فقط، ما بيغيّر أي بيانات.
+// الزبون بيعطي أحمد الشفرة، وأحمد بيفحصها هون: لأي كتاب ولمين وحالتها.
+// - إدخال فاضي → 400 missing_code؛ شفرة مش صالحة → 400 invalid_code.
+// - إدخال 10 أرقام = شفرة جهاز من المتجر، مش شفرة كتاب → hint device_code.
+// - الشراء أولاً، بعدين طلب الكتاب. الوصل: بالشراء وصل لما الحالة
+//   awaiting_confirm / awaiting_code / done؛ بطلب الكتاب وصل العربون
+//   لما الحالة deposit / waiting / confirmed.
+async function lookupOrderCode(codeInput) {
+  const raw = String(codeInput || '').trim();
+  if (!raw) {
+    throw Object.assign(new Error('اكتب الشفرة أولاً.'), { status: 400, code: 'missing_code' });
+  }
+  if (parseSiteCode(raw)) {
+    return { found: false, hint: 'device_code' };
+  }
+  const code = normalizeOrderCode(raw.replace(/[\s-]/g, ''));
+  if (!code) {
+    throw Object.assign(new Error('الشفرة مش صحيحة — لازم تكون على شكل ZR-XXXXXX.'), { status: 400, code: 'invalid_code' });
+  }
+  const pRows = await fetchPurchasesByCode(code);
+  if (pRows.length) {
+    const r = pRows[0];
+    return {
+      found: true, type: 'purchase', id: r.id,
+      bookTitle: r.book_title || '', mask: r.sender_mask || '????',
+      method: r.method || null, status: r.status || '',
+      receipt: ['awaiting_confirm', 'awaiting_code', 'done'].includes(r.status),
+      code: r.site_code || code, createdAt: r.created_at || null,
+    };
+  }
+  const bRows = await fetchBookRequestsByCode(code);
+  if (bRows.length) {
+    const r = bRows[0];
+    return {
+      found: true, type: 'book_request', id: r.id,
+      bookTitle: r.book_title || '', mask: r.sender_mask || '????',
+      method: null, status: r.status || '',
+      receipt: ['deposit', 'waiting', 'confirmed'].includes(r.status),
+      code: r.site_code || code, createdAt: r.created_at || null,
+    };
+  }
+  return { found: false };
+}
+
+// GET /lookup-code?code=ZR-XXXXXX — فحص شفرة كتاب من اللوحة (مقفل بالتوكن
+// مثل باقي نقاط اللوحة — requirePanelAuth).
+app.get('/lookup-code', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: 'قاعدة البيانات مش مضبوطة بعد — بلّغ صاحب المتجر.' });
+  }
+  try {
+    const r = await lookupOrderCode(req.query.code || '');
+    return res.json({ ok: true, ...r });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
+
 // POST /purchases/:id/confirm — أحمد بيأكّد الدفع من اللوحة.
 // GET /referrals — نقرات روابط المسوّقين (للوحة التحكم).
 // ?ref=ZR-XXXXXX لتصفية مسوّق واحد، ?limit= للحد (افتراضي 100، أقصى 500).
@@ -2760,7 +2840,7 @@ app.get('/referrals', async (req, res) => {
   }
 });
 // البوت بيبعت للزبون رسالة إتمام: «تم تأكيد الدفع ✅» + الكتاب +
-// شفرة الطلب + رابط المتجر — والتأكيد بس لما أحمد يضغط، البوت ما
+// شفرة الكتاب + رابط المتجر — والتأكيد بس لما أحمد يضغط، البوت ما
 // بيدّعي تأكيد لحاله أبداً. الشفرة: اللي أحمد كتبها بحقل «الشفرة»
 // باللوحة أولاً، وإلا المحفوظة مع الطلب، وإلا شفرة جديدة بتتولد هلأ
 // (طلبات v1.5.3 القديمة بحالة awaiting_code ما كان إلها شفرة محفوظة
@@ -2884,7 +2964,7 @@ app.get('/book-requests', async (_req, res) => {
 });
 
 // POST /book-requests/:id/confirm — أحمد وافق على طلب الكتاب، والبوت بيبلّغ
-// الزبون رسالة إتمام: «تم تأكيد طلب كتابك ✅» + الكتاب + شفرة الطلب +
+// الزبون رسالة إتمام: «تم تأكيد طلب كتابك ✅» + الكتاب + شفرة الكتاب +
 // رابط المتجر. (العربون بيتأكّد من اللوحة، مش من الصورة.) الشفرة: اللي
 // أحمد كتبها بحقل «الشفرة» باللوحة أولاً، وإلا المحفوظة مع الطلب، وإلا
 // شفرة جديدة بتتولد هلأ.
@@ -3070,7 +3150,7 @@ module.exports = {
   APPROVAL_TEXT,
   approveByMask,
   findJidByMask,
-  // الشراء الموجَّه والصيانة (v1.4.0) — شفرة الطلب (v1.5.4)
+  // الشراء الموجَّه والصيانة (v1.4.0) — شفرة الكتاب (v1.5.4)
   parseSiteCode,
   generateOrderCode,
   normalizeOrderCode,
@@ -3079,6 +3159,8 @@ module.exports = {
   updatePurchase,
   fetchPurchases,
   fetchPurchaseById,
+  fetchPurchasesByCode,
+  lookupOrderCode,
   countPurchasesAwaitingConfirm,
   confirmPurchaseById,
   // إحالات المسوّقين (affiliates) — نقرات روابط #/book/<id>?ref=
@@ -3094,6 +3176,7 @@ module.exports = {
   updateBookRequest,
   fetchBookRequests,
   fetchBookRequestById,
+  fetchBookRequestsByCode,
   countBookRequestsNew,
   confirmBookRequestById,
   waitBookRequestById,
