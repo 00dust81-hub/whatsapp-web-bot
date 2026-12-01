@@ -13,8 +13,9 @@ process.env.WA_AUTH_DIR = 'auth_info_test_tmp';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const {
-  app, buildReply, buildNonTextReply, askAI, aiGuard, normalize, applyReplies, REPLIES, todayAr,
+  app, sbHeaders, supabaseKeyMode, buildReply, buildNonTextReply, askAI, aiGuard, normalize, applyReplies, REPLIES, todayAr,
   normalizePhone, normalizePhoneToJid, sha256Hex,
   setWhatsAppSender, getConnectionState, sendWhatsAppCode, handleIncoming,
   CODE_TEXT, requestPairingCode, setPairingCodeRequester, generatePairingCode,
@@ -1940,6 +1941,67 @@ async function check(name, fn) {
       fetchLatestBaileysVersion: async () => ({ version: [2, 3000], isLatest: true }),
     });
     assert.deepStrictEqual(v, LAST_GOOD_WA_VERSION);
+  });
+
+  // ── مفتاح خدمة Supabase (service role) — بعد قفل الوصول بـ anon ─────────
+  // البوت لازم يبعت SUPABASE_SERVICE_ROLE_KEY لكل مكالمات Supabase، لأن
+  // قواعد الحماية بتلغي كل وصول anon. env بتتقرأ مرة وحدة عند require،
+  // فهالاختبارات بتشغّل probe بعملية منفصلة لكل وضع.
+  function probeServiceKey(envExtra) {
+    const outFile = path.join(__dirname, 'tmp', 'service-key-probe.json');
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+    execFileSync(process.execPath, [path.join(__dirname, 'test-service-key-probe.js'), outFile], {
+      env: {
+        ...process.env,
+        SUPABASE_URL: 'https://test.supabase.co',
+        SUPABASE_ANON_KEY: 'test-anon-key-AAA',
+        ...envExtra,
+      },
+      stdio: 'pipe',
+    });
+    return JSON.parse(fs.readFileSync(outFile, 'utf8'));
+  }
+  const SERVICE_KEY = 'test-service-key-SSS';
+  const ANON_KEY = 'test-anon-key-AAA';
+
+  await check('service-role: مع مفتاح الخدمة كل مكالمات Supabase بتبعت مفتاح الخدمة مش anon', async () => {
+    const r = probeServiceKey({ SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY });
+    assert.strictEqual(r.mode, 'service', 'الوضع لازم يكون service');
+    assert.strictEqual(r.rpcError, null, `supabaseRpc ما كان لازم يفشل: ${r.rpcError}`);
+    // sbHeaders (كل مكالمات REST المباشرة)
+    assert.strictEqual(r.sbHeaders.apikey, SERVICE_KEY);
+    assert.strictEqual(r.sbHeaders.Authorization, `Bearer ${SERVICE_KEY}`);
+    assert.ok(!String(r.sbHeaders.apikey).includes(ANON_KEY), 'apikey لازم ما يحتوي anon');
+    // supabaseRpc (أكواد الدخول /send-code + /verify-code)
+    assert.ok(r.rpcHeaders, 'supabaseRpc لازم ينادي fetch');
+    assert.strictEqual(r.rpcHeaders.apikey, SERVICE_KEY);
+    assert.strictEqual(r.rpcHeaders.Authorization, `Bearer ${SERVICE_KEY}`);
+    assert.ok(!String(r.rpcHeaders.Authorization).includes(ANON_KEY), 'Authorization لازم ما يحتوي anon');
+    assert.ok(r.logs.some((l) => l.includes('using SUPABASE_SERVICE_ROLE_KEY')), 'لازم يسجّل إنه بيستخدم مفتاح الخدمة');
+    assert.ok(!r.logs.some((l) => l.includes('falls back to SUPABASE_ANON_KEY')), 'ما لازم يطلع تحذير الرجوع لـ anon');
+  });
+
+  await check('service-role: بدون مفتاح الخدمة بيرجع لـ anon مع تحذير صريح', async () => {
+    const r = probeServiceKey({ SUPABASE_SERVICE_ROLE_KEY: '' });
+    assert.strictEqual(r.mode, 'anon', 'الوضع لازم يكون anon');
+    assert.strictEqual(r.rpcError, null, `supabaseRpc ما كان لازم يفشل: ${r.rpcError}`);
+    assert.strictEqual(r.sbHeaders.apikey, ANON_KEY);
+    assert.strictEqual(r.sbHeaders.Authorization, `Bearer ${ANON_KEY}`);
+    assert.strictEqual(r.rpcHeaders.apikey, ANON_KEY);
+    assert.strictEqual(r.rpcHeaders.Authorization, `Bearer ${ANON_KEY}`);
+    assert.ok(
+      r.logs.some((l) => l.includes('SUPABASE_SERVICE_ROLE_KEY is NOT set')),
+      'لازم يطلع تحذير صريح إن مفتاح الخدمة مش مضبوط'
+    );
+  });
+
+  await check('service-role: العملية الرئيسية (بدون مفتاح خدمة) بوضع anon ومفتاح anon بس', async () => {
+    // test.js نفسها شغالة بدون SUPABASE_SERVICE_ROLE_KEY — هاد بيثبت إن
+    // التبديل ما كسّر الوضع القديم قبل ما ينحط المفتاح على Render.
+    assert.strictEqual(supabaseKeyMode(), 'anon');
+    const h = sbHeaders();
+    assert.strictEqual(h.apikey, 'test-anon-key');
+    assert.strictEqual(h.Authorization, 'Bearer test-anon-key');
   });
 
   console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);

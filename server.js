@@ -260,6 +260,28 @@ app.use(express.json({ limit: '64kb' }));
 const PORT = Number(process.env.PORT || 3000);
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = (process.env.SUPABASE_ANON_KEY || '').trim();
+// مفتاح الخدمة (service role) — بيتجاوز RLS، ولازم بعد ما قواعد حماية
+// المتجر تسكّر الوصول بمفتاح anon. القيمة بتيجي من Render env بس،
+// وبتنحط من لوحة Supabase (Settings → API) — أبداً مش من هاد الملف.
+const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+// المفتاح الفعّال لكل مكالمات Supabase: مفتاح الخدمة أولاً، والـ anon
+// بديل مؤقت بس مع تحذير صريح عند التشغيل.
+const SUPABASE_KEY = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
+const SUPABASE_KEY_MODE = SUPABASE_SERVICE_ROLE_KEY ? 'service' : (SUPABASE_ANON_KEY ? 'anon' : 'none');
+// أي مفتاح قاعد بينبعت لـ Supabase — 'service' | 'anon' | 'none' (للاختبارات).
+function supabaseKeyMode() { return SUPABASE_KEY_MODE; }
+// تحذير التشغيل: بيتنادى مرة وحدة عند الإقلاع (وبيتصدّر للاختبارات).
+function warnSupabaseKeyConfig() {
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    console.log('WARNING: SUPABASE_URL / SUPABASE_ANON_KEY not set — /send-code and /verify-code will fail until they are set.');
+    return;
+  }
+  if (!SUPABASE_SERVICE_ROLE_KEY) {
+    console.log('WARNING: SUPABASE_SERVICE_ROLE_KEY is NOT set — Supabase calls fall back to SUPABASE_ANON_KEY, which stops working once anon access is revoked (security lockdown). Set SUPABASE_SERVICE_ROLE_KEY in Render env.');
+  } else {
+    console.log('[supabase] using SUPABASE_SERVICE_ROLE_KEY for all Supabase calls.');
+  }
+}
 const MOCK = process.env.WHATSAPP_MOCK === '1';
 const AUTH_DIR = path.join(__dirname, process.env.WA_AUTH_DIR || 'auth_info');
 const QR_FILE = path.join(__dirname, process.env.WA_QR_FILE || 'qr.png');
@@ -1211,7 +1233,7 @@ function sixDigitCode() {
 }
 
 async function supabaseRpc(fnName, body) {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
     throw Object.assign(new Error('خدمة الأكواد غير مضبوطة بعد — بلّغ صاحب المتجر.'), { status: 503, code: 'service_not_configured' });
   }
   let res;
@@ -1219,8 +1241,8 @@ async function supabaseRpc(fnName, body) {
     res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
       method: 'POST',
       headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
         'Content-Type': 'application/json',
         Prefer: 'return=representation',
       },
@@ -1249,17 +1271,17 @@ function sendError(res, err) {
 // لوحة التحكم (v1.2.0) — تسجيل المحادثات + إعدادات البوت (Supabase)
 // ══════════════════════════════════════════════════════════════════════
 
-// ترويسات PostgREST بالمفتاح العام (نفس نمط supabaseRpc)
+// ترويسات PostgREST بالمفتاح الفعّال (مفتاح الخدمة أولاً — نفس نمط supabaseRpc)
 function sbHeaders(extra) {
   return {
-    apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+    apikey: SUPABASE_KEY,
+    Authorization: `Bearer ${SUPABASE_KEY}`,
     'Content-Type': 'application/json',
     ...(extra || {}),
   };
 }
 function sbConfigured() {
-  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+  return Boolean(SUPABASE_URL && SUPABASE_KEY);
 }
 
 // آخر 4 أرقام من رقم الزبون بس — الرقم الكامل ما بينحفظ ولا بينرجع أبداً.
@@ -2749,7 +2771,7 @@ app.get('/bot-state', async (_req, res) => {
 if (require.main === module) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`whatsapp-web-bot listening on ${PORT} (mode: ${MOCK ? 'MOCK — nothing is sent on WhatsApp' : 'live'})`);
-    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) console.log('WARNING: SUPABASE_URL / SUPABASE_ANON_KEY not set — /send-code and /verify-code will fail until they are set.');
+    warnSupabaseKeyConfig();
     console.log('Open /qr to pair WhatsApp (scan the code from the store phone).');
   });
   // (v1.2.0) إعدادات لوحة التحكم: قراءة أولية + تحديث كل 60 ثانية.
@@ -2765,6 +2787,11 @@ if (require.main === module) {
 
 module.exports = {
   app,
+  // Supabase: أي مفتاح بينبعت (service أولاً — للاختبارات)
+  supabaseRpc,
+  sbHeaders,
+  supabaseKeyMode,
+  warnSupabaseKeyConfig,
   buildReply,
   buildNonTextReply,
   askAI,
