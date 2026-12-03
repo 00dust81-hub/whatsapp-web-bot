@@ -42,7 +42,7 @@ const {
   // v1.5.1 — حل نسخة واتساب ويب (405)
   resolveWaVersion, LAST_GOOD_WA_VERSION,
   // v1.5.8 — الدفع عبر جوال بي
-  normalizeJawwalMobile, validJawwalMobile, jawwalErrorText,
+  normalizeJawwalMobile, validJawwalMobile, validJawwalRefCode, jawwalErrorText,
   maalSignIn, maalSendOtp, maalConfirmPayment,
   fetchStoreBookPrice, recordJawwalPayment, fetchJawwalPaymentByInvoice, fetchJawwalPayments,
   clearMaalToken, clearJawwalPending, clearJawwalRateLimits,
@@ -3128,6 +3128,55 @@ async function check(name, fn) {
       const fmt = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: 'abc', slug: 'test-book' }) });
       assert.strictEqual(fmt.status, 400);
       assert.strictEqual((await fmt.json()).reason, 'invalid_otp');
+    } finally { srv.close(); }
+  });
+
+  await check('جوال بي v1.5.16: كود المسوّق صالح/غير صالح (ZR- + 6 أحرف)', async () => {
+    assert.strictEqual(validJawwalRefCode('ZR-ABC123'), true);
+    assert.strictEqual(validJawwalRefCode('zr-abc123'), true, 'أحرف صغيرة تُقبَل وتُطبَّع');
+    assert.strictEqual(validJawwalRefCode('ZR-ABC12'), false, '5 أحرف لا تكفي');
+    assert.strictEqual(validJawwalRefCode('ZR-ABC1234'), false, '7 أحرف زيادة');
+    assert.strictEqual(validJawwalRefCode('NOT-A-REF'), false);
+    assert.strictEqual(validJawwalRefCode(''), false);
+    assert.strictEqual(validJawwalRefCode(null), false);
+  });
+
+  await check('HTTP جوال بي v1.5.16: الـref يسافر send_otp ← confirm ويُحفظ ref_code مع الدفعة', async () => {
+    resetJawwalTest();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const send = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book', refCode: 'ZR-AAAAAA' }) });
+      assert.strictEqual(send.status, 200);
+      const ok = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: '12345', slug: 'test-book' }) });
+      assert.strictEqual(ok.status, 200);
+      assert.strictEqual(fakeJawwalPayments.length, 1, 'الدفعة لازم تُسجَّل مرة واحدة');
+      assert.strictEqual(fakeJawwalPayments[0].ref_code, 'ZR-AAAAAA', 'كود الشريك لازم يُحفظ مع الدفعة');
+      assert.strictEqual(fakeJawwalPayments[0].book_slug, 'test-book');
+      assert.strictEqual(fakeJawwalPayments[0].amount, 3);
+    } finally { srv.close(); }
+  });
+
+  await check('HTTP جوال بي v1.5.16: ref غير صالح / مفقود → الدفعة تُسجَّل بلا شريك (ref_code null)', async () => {
+    resetJawwalTest();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      // ref غير صالح يُسقَط بصمت — الدفع يكمل بلا شريك.
+      await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book', refCode: 'BAD-CODE' }) });
+      const ok1 = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: '12345', slug: 'test-book' }) });
+      assert.strictEqual(ok1.status, 200);
+      assert.strictEqual(fakeJawwalPayments.length, 1);
+      assert.strictEqual(fakeJawwalPayments[0].ref_code, null, 'ref غير صالح لازم يصير null لا قيمة فاسدة');
+      // بلا ref أصلاً → null كذلك.
+      resetJawwalTest();
+      await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book' }) });
+      const ok2 = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: '12345', slug: 'test-book' }) });
+      assert.strictEqual(ok2.status, 200);
+      assert.strictEqual(fakeJawwalPayments.length, 1);
+      assert.strictEqual(fakeJawwalPayments[0].ref_code, null, 'بلا ref لازم ref_code يكون null');
     } finally { srv.close(); }
   });
 

@@ -3129,6 +3129,7 @@ app.get('/referrals', async (req, res) => {
 });
 // ══════════════════════════════════════════════════════════════════════
 // v1.5.8 — الدفع عبر جوال بي (MaalCards Corporate API)
+// v1.5.9 — الـref يسافر مع الدفع (send_otp ← confirm → jawwal_payments.ref_code)
 // ──────────────────────────────────────────────────────────────────────
 // المتجر موقع ثابت بلا خادم، فالأسرار لا تعيش فيه: هذا السيرفر هو
 // الوكيل الوحيد. العميل يرسل (الجوال + slug الكتاب) فقط — السعر يُحدَّد
@@ -3165,6 +3166,12 @@ function normalizeJawwalMobile(input) {
 }
 function validJawwalMobile(input) {
   return /^05\d{8}$/.test(normalizeJawwalMobile(input));
+}
+
+// v1.5.16: كود المسوّق (ZR- + 6 أحرف) — نفس نمط affiliates.js.
+// كود ref ليس سراً (كود رابط علني)، لكن كود غير صالح يُسقَط بصمت.
+function validJawwalRefCode(ref) {
+  return /^ZR-[A-Z0-9]{6}$/.test(String(ref || '').trim().toUpperCase());
 }
 
 // رسائل عربية صريحة لرموز خطأ MaalCards — بلا أي تفاصيل تقنية للزبون.
@@ -3330,7 +3337,7 @@ async function fetchJawwalPayments(limit = 50, fetchFn = fetch) {
 }
 
 // فواتير بانتظار التأكيد (ذاكرة فقط — لتسجيل الكتاب مع الدفعة عند التأكيد).
-const jawwalPending = new Map(); // cor_invoice_id → { slug, title, amount, mobile, at }
+const jawwalPending = new Map(); // cor_invoice_id → { slug, title, amount, mobile, refCode, at }
 function rememberJawwalInvoice(invoiceId, info) { jawwalPending.set(invoiceId, { ...info, at: Date.now() }); }
 function forgetJawwalInvoice(invoiceId) { jawwalPending.delete(invoiceId); }
 function clearJawwalPending() { jawwalPending.clear(); } // للاختبارات فقط
@@ -3359,7 +3366,7 @@ const jawwalSendOtpLimiter = jawwalRateLimiter(5, 15 * 60 * 1000);
 const jawwalConfirmLimiter = jawwalRateLimiter(10, 15 * 60 * 1000);
 function clearJawwalRateLimits() { jawwalSendOtpLimiter.clear(); jawwalConfirmLimiter.clear(); } // للاختبارات فقط
 
-// POST /api/jawwal/send_otp {mobile, slug} — عامة (الزبون بلا توكن)،
+// POST /api/jawwal/send_otp {mobile, slug, refCode?} — عامة (الزبون بلا توكن)،
 // محدودة 5/15 دقيقة لكل IP. ترجع {cor_invoice_id, expires_at, amount}
 // فقط — توكن MaalCards لا يخرج من السيرفر أبداً.
 app.post('/api/jawwal/send_otp', async (req, res) => {
@@ -3368,6 +3375,10 @@ app.post('/api/jawwal/send_otp', async (req, res) => {
   }
   const mobile = normalizeJawwalMobile(req.body?.mobile);
   const slug = String(req.body?.slug || '').trim();
+  // v1.5.16: الـref يأتي من صفحة الدفع (زبون دخل من رابط شريك).
+  // كود غير صالح يُسقَط بصمت — الطلب يكمل بلا شريك، بلا خطأ.
+  const refCodeRaw = String(req.body?.refCode || '').trim().toUpperCase();
+  const refCode = validJawwalRefCode(refCodeRaw) ? refCodeRaw : null;
   if (!validJawwalMobile(mobile)) {
     return res.status(400).json({ ok: false, reason: 'invalid_mobile', error: jawwalErrorText('invalid_mobile') });
   }
@@ -3384,7 +3395,7 @@ app.post('/api/jawwal/send_otp', async (req, res) => {
     if (!book) return res.status(404).json({ ok: false, reason: 'book_not_found', error: jawwalErrorText('book_not_found') });
     if (!(book.price > 0)) return res.status(400).json({ ok: false, reason: 'free_book', error: jawwalErrorText('free_book') });
     const out = await maalSendOtp({ mobile, amount: book.price });
-    rememberJawwalInvoice(out.invoiceId, { slug: book.slug, title: book.title, amount: out.amount, mobile });
+    rememberJawwalInvoice(out.invoiceId, { slug: book.slug, title: book.title, amount: out.amount, mobile, refCode });
     return res.json({ ok: true, cor_invoice_id: out.invoiceId, expires_at: out.expiresAt, amount: out.amount, mobile: out.mobile });
   } catch (err) { return sendError(res, err); }
 });
@@ -3434,6 +3445,8 @@ app.post('/api/jawwal/confirm', async (req, res) => {
       currency: (book && book.currency) || 'ILS',
       status: 'confirmed',
       confirmed_at: String(d.confirmed_at || new Date().toISOString()),
+      // v1.5.16: كود الشريك الذي جاب الزبون — يظهر في تبويب «دفع جوال بي».
+      ref_code: (pending && pending.refCode) || null,
     };
     const saved = await recordJawwalPayment(row);
     forgetJawwalInvoice(invoiceId);
@@ -3759,9 +3772,10 @@ module.exports = {
   setPairingCodeRequester,
   generatePairingCode,
   formatPairCode,
-  // الدفع عبر جوال بي (v1.5.8)
+  // الدفع عبر جوال بي (v1.5.9)
   normalizeJawwalMobile,
   validJawwalMobile,
+  validJawwalRefCode,
   jawwalErrorText,
   maalSignIn,
   maalSendOtp,
