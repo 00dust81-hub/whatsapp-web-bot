@@ -147,6 +147,7 @@ function derive(r) {
     bookreqCancelled: enFill(en.bookreq_cancelled),
     discover: enFill(en.discover),
     takeoverFollowup: enFill(en.takeover_followup),
+    customerCodeLine: enFill(en.customer_code_line),
   };
   return {
     replies: r, books, storeUrl, payNumber, contestEnd, contestEndIso, contestOpen, couponCode, couponPercent,
@@ -184,10 +185,22 @@ function syncFacts(r) {
     return `${b.n}. ${b.title} — ${b.price} شيكل${cat}${desc}`;
   }).join('\n');
   r.ai = r.ai || {};
-  r.ai.facts = `الكتب (${books.length} كتب رقمية PDF من تأليف د. صلاح زعرب):\n${lines}\nكوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.\nالدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، أو بنك فلسطين (رقم الحساب بيبعته أحمد على الواتساب — لا تخترع رقم حساب أبداً)؛ ثم إرسال صورة وصل الدفع على الواتساب، والبوت بيأكّد بس وصول الصورة — أحمد بيأكّد الدفع بنفسه.
-الشراء الموجَّه: الزبون بيقول «بدي اشتري» → البوت بيسأله «هل تريد حجز كتابك وشرائه؟» وبيعرض الكتب مرقّمة → بيختار رقم → بيختار طريقة الدفع (1 جوال باي / 2 بال بي / 3 بنك فلسطين) → بيحوّل → بيقول «تم التحويل» → بيبعت صورة الوصل → أحمد بيأكّد الدفع من اللوحة → البوت بيبعت للزبون رسالة إتمام فيها شفرة الكتاب (ZR-XXXXXX) ورابط المتجر. البوت ما بيسأل الزبون عن أي شفرة أبداً.
+  r.ai.facts = `المتجر: 541 كتاباً رقمياً (PDF) على ${r.store_url} — الأقسام والأسعار: إيمان 3 شيكل، قصص 4 شيكل، تنمية 5 شيكل، تطوير 5 شيكل، روايات 6 شيكل، أدب 6 شيكل، نجاح 7 شيكل، ملخصات الكتب 3 شيكل، روائع عالمية 5 شيكل، التسويق الإلكتروني 3 شيكل، الذكاء الاصطناعي 3 شيكل.
+الكتب الحصرية السبعة لد. صلاح زعرب (تُشترى بالأرقام 1-7):
+${lines}
+كوبون الخصم: ${couponCode} يعطي خصم ${couponPercent}% على أي كتاب.
+الدفع: جوال باي أو بال بي على الرقم ${r.pay_number}، أو بنك فلسطين (رقم الحساب بيبعته أحمد على الواتساب — لا تخترع رقم حساب أبداً)؛ ثم إرسال صورة وصل الدفع على الواتساب، والبوت بيأكّد بس وصول الصورة — أحمد بيأكّد الدفع بنفسه.
+الشراء الموجَّه: الزبون بيقول «بدي اشتري» → البوت بيسأله «هل تريد حجز كتابك وشرائه؟» وبيعرض الكتب مرقّمة → بيختار رقم → بيختار طريقة الدفع (1 جوال باي / 2 بال بي / 3 بنك فلسطين) → بيحوّل → بيقول «تم التحويل» → بيبعت صورة الوصل → أحمد بيأكّد الدفع من اللوحة → البوت بيبعت للزبون رسالة إتمام فيها شفرة الكتاب (ZR-XXXXXX) ورابط المتجر. البوت بيبعت للزبون شفرته بالمتجر تلقائياً بأول تواصل، وما بيطلب منه أي شفرة أبداً.
+شفرة العميل: أول ما يتواصل زبون جديد، البوت بيبعتله تلقائياً شفرته بالمتجر (10 أرقام) مع أول رد — مرة واحدة بس. البوت ما بيطلب من الزبون أي شفرة أبداً، ولا بيسأله يجيب شفرة من أي صفحة. الشفرة بتنقبل بصفحة «شفرتي» بالمتجر، وطلبات المتجر بتتسجّل فيها.
 شفرة الكتاب: كل طلب مكتمل بياخد شفرة قصيرة من السيرفر (ZR-XXXXXX — مثال ZR-ABC234) — بتتولد تلقائياً لما يوصل الوصل، وبتظهر بلوحة أحمد، وهو بيبعتها للزبون برسالة الإتمام بعد ما يأكّد الدفع. الزبون ما بينسأل عن أي شفرة أبداً.
-الصيانة: إذا قال الزبون عنده مشكلة في الموقع أو الكتاب ما وصله → البوت بيسجّل تذكرة صيانة لسند (الدعم) مباشرة من وصف المشكلة، بدون ما يسأله عن أي شفرة → سند بيفحص حسابه وبيصلّحها → البوت بيبعت «تم الإصلاح ✅» بس لما يضغط «تم الإصلاح» باللوحة. البوت ما بيدّعي أبداً إنه صلّح شي أو فحص حساب بنفسه.\nالتسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.\nالمواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.\nالمسابقة: «اربح 100 دولار» تنتهي ${r.contest_end}.\nالمتجر: ${r.store_url}\nطلب كتاب مش موجود: إذا سأل الزبون عن كتاب مش من كتب المتجر السبعة، قله «لسا لا يوجد، ولكن اكتب اسم الكتاب ونحن نعملك ياه» — وبعدين اسأله عن اسم الكتاب، وبعدين اسمه — وبعدها قله «تم استلام طلبك يرجى الانتظار» (والطلب بينحفظ مع شفرة كتاب مولّدة تلقائياً ZR-XXXXXX) وبعدين قله يبعت نصف المبلغ للكتاب أو جزء منه على جوال باي أو بال بي على الرقم 0599624258 ويبعت صورة الوصل. البوت ما بيأكّد أي دفع أبداً — أحمد بيأكّد الدفع بنفسه.\nاقتراح «ادخل واكتشف الكتب»: البوت بيعرضه للزبون مرة أو مرتين بس بكل محادثة، وبعدين بيختفي — لا تكرره بكل رد.\nتحويل لصاحب المتجر: إذا طلب الزبون يحكي مع صاحب المتجر، البوت بيقول «جاري» وبيسكت — وإذا أحمد ما رد خلال 5 دقائق، البوت بيرجع يرد على الزبون تلقائياً.\nالرد على مدار الساعة (24/7).`;
+الصيانة: إذا قال الزبون عنده مشكلة في الموقع أو الكتاب ما وصله → البوت بيسجّل تذكرة صيانة لسند (الدعم) مباشرة من وصف المشكلة، بدون ما يسأله عن أي شفرة → سند بيفحص حسابه وبيصلّحها → البوت بيبعت «تم الإصلاح ✅» بس لما يضغط «تم الإصلاح» باللوحة. البوت ما بيدّعي أبداً إنه صلّح شي أو فحص حساب بنفسه.
+التسليم (5 خطوات): 1) يختار الكتاب 2) يحوّل سعره على جوال باي أو بال بي على الرقم ${r.pay_number} 3) يبعت صورة وصل الدفع على الواتساب 4) أحمد بيأكّد الدفع بنفسه 5) الكتاب بيوصله في «مكتبتي» على المتجر — رابط تحميل مباشر (كتب رقمية PDF، ما في توصيل فيزيائي)؛ ولو التنزيل علّق أحمد بيبعتله الـPDF على واتساب مباشرة. إذا قال الزبون إن التنزيل معلّق أو الكتاب ما نزل: اسأله أي كتاب، وقله يجرّب واي فاي أو شبكة أقوى — التنزيل بيعيد المحاولة تلقائياً.
+المواعيد مع د. صلاح زعرب: بتتسجّل كطلب بس — أحمد بيأكّد الموعد والوقت بعد التواصل مع الزبون. ما في حجز مؤكد ولا رسوم معلنة.
+المتجر: ${r.store_url}
+طلب كتاب مش موجود: إذا سأل الزبون عن كتاب مش من كتب المتجر، قله «لسا لا يوجد، ولكن اكتب اسم الكتاب ونحن نعملك ياه» — وبعدين اسأله عن اسم الكتاب، وبعدين اسمه — وبعدها قله «تم استلام طلبك يرجى الانتظار» (والطلب بينحفظ مع شفرة كتاب مولّدة تلقائياً ZR-XXXXXX) وبعدين قله يبعت نصف المبلغ للكتاب أو جزء منه على جوال باي أو بال بي على الرقم 0599624258 ويبعت صورة الوصل. البوت ما بيأكّد أي دفع أبداً — أحمد بيأكّد الدفع بنفسه.
+اقتراح «ادخل واكتشف الكتب»: البوت بيعرضه للزبون مرة أو مرتين بس بكل محادثة، وبعدين بيختفي — لا تكرره بكل رد.
+تحويل لصاحب المتجر: إذا طلب الزبون يحكي مع صاحب المتجر، البوت بيقول «جاري» وبيسكت — وإذا أحمد ما رد خلال دقيقة ونصف (90 ثانية)، البوت بيرجع يرد على الزبون تلقائياً.
+الرد على مدار الساعة (24/7) — الرد بياخد ثواني معدودة.`;
   if (r.replies && typeof r.replies.coupon === 'string') {
     // حدّث كود الكوبون ونسبة الخصم بالنص إذا كانوا بالصيغة المعروفة
     r.replies.coupon = r.replies.coupon
@@ -308,12 +321,15 @@ const CODE_TTL_SECONDS = 600; // 10 minutes — matches the SQL expiry
 const CODE_TEXT = (code) =>
   `رمز الدخول إلى متجر د. صلاح زعرب هو ${code}. صالح لمدة 10 دقائق. لا تشاركه مع أحد.`;
 
-// ── CORS: بس أصل المتجر (GitHub Pages) + localhost للاختبارات ──────
+// ── CORS: أصل المتجر + أصل اللوحة (GitHub Pages) + localhost للاختبارات ──
 // قبل القفل كان أي Origin بينعكس (Access-Control-Allow-Origin: <الطالب>)
 // — أي موقع كان بيقدر ينادي الـ API من متصفح الزائر. هلأ: الأصل غير
 // المسموح ما بياخد ترويسة سماح، فالمتصفح بيحجب الرد. طلبات غير المتصفح
 // (curl، السيرفر نفسه) ما بتتأثر بـ CORS — القفل عليها من الـ auth تحت.
-const PANEL_ALLOWED_ORIGINS = ['https://00dust81-hub.github.io'];
+// (v1.5.7) المتجر صار على salahzarab.com — لازم يكون مسموح (استرداد
+// الشفرة /verify-order-code بيننادى من متصفح الزبون بعد الدفع)؛
+// github.io بضل مسموح لأنه بيستضيف اللوحة ومرآة المتجر.
+const PANEL_ALLOWED_ORIGINS = ['https://salahzarab.com', 'https://00dust81-hub.github.io'];
 function isAllowedOrigin(origin) {
   if (!origin) return false;
   if (PANEL_ALLOWED_ORIGINS.includes(origin)) return true;
@@ -559,6 +575,7 @@ function stringsFor(lang) {
     bookreqCancelled: fill(D.replies.replies.bookreq_cancelled || ''),
     discover: fill(D.replies.replies.discover || ''),
     takeoverFollowup: fill(D.replies.replies.takeover_followup || ''),
+    customerCodeLine: fill(D.replies.replies.customer_code_line || ''),
   };
 }
 
@@ -576,7 +593,7 @@ function getSession(sender, store = sessions) {
   // سياق المحادثة لأسئلة المتابعة («وكم سعره؟» / «بدي إياه» / «الأول»)
   // (v1.5.0) bookreq = طلب كتاب مش موجود؛ discoverShown = عدّاد سطر «اكتشف الكتب»
   // (0..2 بكل محادثة)؛ ownerActive/handoverAt/handoverTimer = تحويل لصاحب المتجر
-  // والاستلام التلقائي بعد 5 دقائق؛ lastInboundAt/lastOutboundAt = آخر رسالة من
+  // والاستلام التلقائي بعد دقيقة ونصف (90 ثانية)؛ lastInboundAt/lastOutboundAt = آخر رسالة من
   // الزبون / من أحمد — الاستلام بيصير بس إذا الزبون لسا بستنى رد.
   if (!store.has(sender)) store.set(sender, { state: 'idle', greeted: false, history: [], lastBook: null, lastTopicBooks: null, lang: 'ar', booking: null, purchase: null, maintenance: null, bookreq: null, discoverShown: 0, ownerActive: false, handoverAt: null, handoverTimer: null, lastInboundAt: null, lastOutboundAt: null, msgSeq: 0, lastInboundSeq: 0, lastOutboundSeq: 0, extraReply: null, _withImage: false, _imageMsg: null });
   const s = store.get(sender);
@@ -773,6 +790,93 @@ function normalizeOrderCode(value) {
   if (/^[A-HJ-KM-NP-TV-Z2-9]{6}$/.test(v)) return 'ZR-' + v;
   return null;
 }
+// ── (v1.5.7) شفرة العميل التلقائية — ربط الزبون بالمتجر ───────────────
+// شفرة المتجر (10 أرقام، صفحة «شفرتي») بتتولد بمتصفح الزبون وبتنحفظ
+// بـ localStorage بس — السيرفر ما بيعرفها، وما في أي جدول بيربط رقم
+// الهاتف بالشفرة. فالبوت بيولّد للزبون شفرة دائمة حتمية من رقم هاتفه
+// (SHA-256 → 10 أرقام)، بيخزّنها بجدول bot_customer_codes (phone_hash
+// فقط — الرقم الكامل ما بينحفظ أبداً، زي قاعدة bot_purchases)، وبيبعتها
+// له تلقائياً مع أول رد — مرة واحدة بس (وجود الصف بالجدول هو الدليل
+// إنها انبعتت، فبتضل ثابتة حتى بعد إعادة التشغيل). الشفرة صالحة
+// بالمتجر: أي 10 أرقام بتنقبل بصفحة «شفرتي» (setDeviceCode)، وطلبات
+// المتجر بتتسجّل فيها buyerCode، وفحص الشفرة باللوحة بيلاقيها.
+// ملف SQL الجدول: supabase-customer-codes.sql (لازم يتنفذ مرة واحدة
+// بلوحة Supabase قبل النشر — بلا أي سياسة للـ anon: مفتاح الخدمة بس).
+function deriveCustomerCode(phoneDigits, attempt = 0) {
+  const h = sha256Hex(`${phoneDigits}#${attempt}`);
+  const n = BigInt('0x' + h.slice(0, 12)) % 10000000000n;
+  let code = String(n).padStart(10, '0');
+  if (code[0] === '0') code = '1' + code.slice(1);
+  return code;
+}
+function prettyCustomerCode(code) {
+  return String(code || '').replace(/(\d{2})(?=\d)/g, '$1 ');
+}
+function customerCodeFromJid(jid) {
+  const digits = String(jid || '').split('@')[0].replace(/\D/g, '');
+  return /^\d{10,15}$/.test(digits) ? digits : null;
+}
+async function ensureCustomerCode(jid, session) {
+  // جلسات الاختبار (test:...) ما إلها واتساب — بلا شفرة.
+  if (!jid || String(jid).startsWith('test:') || !String(jid).includes('@s.whatsapp.net')) return null;
+  if (session && session.customerCodeChecked) return null;
+  const digits = customerCodeFromJid(jid);
+  if (!digits || !sbConfigured()) return null;
+  const phoneHash = sha256Hex(digits);
+  const base = `${SUPABASE_URL}/rest/v1/bot_customer_codes`;
+  try {
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const sel = await fetch(`${base}?phone_hash=eq.${phoneHash}&select=phone_hash,code&limit=1`, { headers: sbHeaders(), signal: ctrl.signal });
+      if (sel.ok) {
+        const rows = await sel.json().catch(() => null);
+        if (Array.isArray(rows) && rows[0] && /^\d{10}$/.test(rows[0].code)) {
+          if (session) session.customerCodeChecked = true;
+          return { code: rows[0].code, isNew: false };
+        }
+      }
+      // أول تواصل: ولّد شفرة وخزّنها (تصادم نادر → محاولة تانية بسالت مختلف).
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = deriveCustomerCode(digits, attempt);
+        const ins = await fetch(base, {
+          method: 'POST',
+          headers: sbHeaders({ Prefer: 'return=representation' }),
+          body: JSON.stringify([{ phone_hash: phoneHash, code }]),
+          signal: ctrl.signal,
+        });
+        if (ins.ok) {
+          if (session) session.customerCodeChecked = true;
+          return { code, isNew: true };
+        }
+        if (ins.status === 409) break; // الصف/الشفرة موجودين أصلاً — أعد القراءة
+      }
+      const re = await fetch(`${base}?phone_hash=eq.${phoneHash}&select=phone_hash,code&limit=1`, { headers: sbHeaders(), signal: ctrl.signal });
+      if (re.ok) {
+        const rows = await re.json().catch(() => null);
+        if (Array.isArray(rows) && rows[0] && /^\d{10}$/.test(rows[0].code)) {
+          if (session) session.customerCodeChecked = true;
+          return { code: rows[0].code, isNew: false };
+        }
+      }
+    } finally {
+      clearTimeout(to);
+    }
+  } catch (err) {
+    // نار وانسى: فشل الشفرة ما بيوقف الرد أبداً — المحاولة الجاية بتعيد.
+    console.error('[customer-code] lookup failed:', err && err.message);
+  }
+  return null;
+}
+// بيلحق سطر الشفرة بأول رد بس — إذا الشفرة جديدة (أول تواصل).
+function withCustomerCode(session, reply, codeInfo) {
+  if (!codeInfo || !codeInfo.isNew) return reply;
+  const S = stringsFor((session && session.lang) || 'ar');
+  const line = String(S.customerCodeLine || '').replaceAll('{code}', prettyCustomerCode(codeInfo.code));
+  if (!line) return reply;
+  return `${line}\n\n${reply}`;
+}
+
 function resolveOrderCode(codeInput, stored) {
   const input = String(codeInput || '').trim();
   if (input) {
@@ -890,12 +994,9 @@ async function askAI(userText, session) {
   const historyText = history.length
     ? '\n\nسجل المحادثة مع هاد الزبون (الأحدث آخر شي):\n' + history.map((h) => (h.role === 'user' ? 'زبون: ' : 'بوت: ') + h.text).join('\n')
     : '';
-  const contestLine = D.contestOpen
-    ? `مسابقة «اربح 100 دولار» مفتوحة حتى ${D.contestEnd}`
-    : `مسابقة «اربح 100 دولار» انتهت بتاريخ ${D.contestEnd} — لا تعلن عنها كأنها مفتوحة`;
   const prompt =
     D.systemPrompt.replace('{facts}', D.facts) +
-    `\n\nتاريخ اليوم: ${todayAr()} — ${contestLine}.` +
+    `\n\nتاريخ اليوم: ${todayAr()}.` +
     historyText +
     '\n\nرسالة الزبون: ' +
     userText +
@@ -1008,7 +1109,7 @@ function takeExtraReply(sender, store = sessions) {
 async function buildReply(rawText, sender, store = sessions) {
   const session = getSession(sender, store);
   const reply = await buildReplyInner(rawText, sender, store, session);
-  // (v1.5.0) تحويل لصاحب المتجر → البوت بيسكت وبيبدأ عدّاد 5 دقائق
+  // (v1.5.0) تحويل لصاحب المتجر → البوت بيسكت وبيبدأ عدّاد 90 ثانية
   const isReal = store === sessions && String(sender || '').includes('@s.whatsapp.net');
   if (isReal) {
     const S0 = stringsFor(session.lang || 'ar');
@@ -1387,8 +1488,9 @@ async function buildReplyInner(rawText, sender, store, session) {
     return withEscalation(S.hoursText, lang);
   }
 
-  // (v1.3.1) تحية — دايماً الترحيب + خيارات مرقّمة، بدون أي سؤال.
-  // الزبون بيختار رقم، ما بينسأل «شو قصدك؟» ولا «شو بتحب؟».
+  // (v1.5.7) تحية احترافية قصيرة — «تفضّل، ماذا تريد؟» — بدون سرد الكتب
+  // أو الأسعار (أمر أحمد 2026-12-03). القائمة والأسعار بيظهروا بس لما
+  // الزبون يطلب «الكتب» أو يبدأ الشراء.
   if (/(سلام|مرحبا|هلا|اهلا|صباح|مساء|هاي|كيفك|كيف حالك|كيف الحال|اخبارك|شو اخبارك|hello|hi\b|hey\b|salam\b|good morning|good evening)/.test(text) || text === '') {
     session.state = 'idle';
     session.lastTopicBooks = null;
@@ -2018,14 +2120,95 @@ async function sendWhatsApp(jid, body) {
   return res;
 }
 
-// ── (v1.5.0) الاستلام التلقائي بعد 5 دقائق من صمت أحمد ────────────────────
-// لما البوت يحوّل لصاحب المتجر («جاري») بيسكت وبيبدأ عدّاد 5 دقائق.
+// ── (v1.5.7) رد بشري: تأخير + «يكتب…» + قراءة متأخرة ──────────────────
+// البوت ما بيرد فوراً: عند وصول رسالة زبون بيظهر «يكتب…» (composing)
+// وبيرد بعد تأخير بيشبه الإنسان (4–8 ثوانٍ حسب طول الرد)، وما بيتجاوز
+// 10 ثوانٍ من وصول الرسالة إلى إرسال الرد. إشعار القراءة (العلامة
+// الزرقاء) ما بينبعت لحظة الوصول — بينبعت قبل الرد مباشرة.
+// Baileys ما بيبعت قراءة تلقائياً (ما في أي استدعاء لـ readMessages
+// بالكود القديم — الرسايل كانت بتضل بلا علامة زرقاء)، فالسلوك الجديد
+// (قراءة قبل الرد مباشرة) مقصود ومضبوط هون.
+// ⚠️ سقف الـ 10 ثوانٍ: التأخير نفسه ما بيتجاوز 8 ثوانٍ، بس إذا عقل
+// الذكاء المجاني تأخر أكتر من ~8 ثوانٍ، الرد بيطلع أول ما يجهز —
+// «يكتب…» بتضل ظاهرة طول هاد الوقت، فالإحساس بضل بشري.
+const HUMAN_REPLY_MIN_MS = 4000;
+const HUMAN_REPLY_MAX_MS = 8000;
+let humanDelayOverride = null; // للاختبارات فقط — {min, max} أو null للافتراضي
+function setHumanDelayMs(min, max) {
+  humanDelayOverride = (min == null) ? null : { min: Number(min) || 0, max: Number(max) || 0 };
+}
+function getHumanDelayMs() {
+  return humanDelayOverride || { min: HUMAN_REPLY_MIN_MS, max: HUMAN_REPLY_MAX_MS };
+}
+function humanDelayMs(reply) {
+  const o = getHumanDelayMs();
+  const byLen = 3500 + Math.min(String(reply || '').length, 400) * 12;
+  return Math.max(o.min, Math.min(o.max, byLen));
+}
+let presenceSenderOverride = null; // للاختبارات: (jid, presence) => {}
+function setPresenceSender(fn) { presenceSenderOverride = fn; }
+let readSenderOverride = null; // للاختبارات: (jid, key) => {}
+function setReadSender(fn) { readSenderOverride = fn; }
+async function sendPresence(jid, presence) {
+  try {
+    if (presenceSenderOverride) { await presenceSenderOverride(jid, presence); return; }
+    if (MOCK || !sock || connectionState !== 'open') return;
+    await sock.sendPresenceUpdate(presence, jid);
+  } catch (err) {
+    console.error('[presence] failed:', err && err.message);
+  }
+}
+async function markRead(jid, key) {
+  try {
+    if (readSenderOverride) { await readSenderOverride(jid, key); return; }
+    if (MOCK || !sock || connectionState !== 'open' || !key) return;
+    await sock.readMessages([key]);
+  } catch (err) {
+    console.error('[read] failed:', err && err.message);
+  }
+}
+// جلسة رد بشري واحدة: بتبلّش «يكتب…» من لحظة الاستلام، وsend() بيستنى
+// باقي التأخير، وبعدين بيبعت القراءة، وبيوقف «يكتب…»، وبيبعت الرد.
+// cancel() بيوقف «يكتب…» بدون إرسال (رد مبكر/خطأ).
+function startHumanReply(jid, msgKey) {
+  const startedAt = Date.now();
+  let stopped = false;
+  let refreshTimer = null;
+  const stopTyping = async () => {
+    if (stopped) return;
+    stopped = true;
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+    await sendPresence(jid, 'paused');
+  };
+  void sendPresence(jid, 'composing');
+  refreshTimer = setInterval(() => { void sendPresence(jid, 'composing'); }, 4000);
+  if (refreshTimer && typeof refreshTimer.unref === 'function') refreshTimer.unref();
+  return {
+    startedAt,
+    cancel: stopTyping,
+    async send(body) {
+      const delay = humanDelayMs(body);
+      const remain = delay - (Date.now() - startedAt);
+      if (remain > 0) await sleep(remain);
+      await markRead(jid, msgKey);
+      await stopTyping();
+      return sendWhatsApp(jid, body);
+    },
+  };
+}
+
+// ── (v1.5.0) الاستلام التلقائي بعد دقيقة ونصف (90 ثانية) من صمت أحمد ────────────────────
+// (v1.5.7) المهلة كانت 5 دقائق — صارت 90 ثانية بأمر أحمد (2026-12-03).
+// لما البوت يحوّل لصاحب المتجر («جاري») بيسكت وبيبدأ عدّاد 90 ثانية.
 // رسالة من أحمد (fromMe) بتلغي العد وبيبدأ عد جديد. إذا العد خلص والزبون لسا
 // بستنى رد، البوت بيرجع يرد تلقائياً وبيرجع للردود العادية.
 // ⚠️ المؤقتات بالذاكرة بس — إعادة تشغيل السيرفر / إعادة النشر بتمسحها.
-let TAKEOVER_DELAY_MS = 5 * 60 * 1000;
+let TAKEOVER_DELAY_MS = 90 * 1000; // (v1.5.7) دقيقة ونصف — أمر أحمد 2026-12-03
 function setTakeoverDelayMs(ms) {
   TAKEOVER_DELAY_MS = ms;
+}
+function getTakeoverDelayMs() {
+  return TAKEOVER_DELAY_MS;
 }
 const ownSentIds = new Set();
 function trackOwnSentId(id) {
@@ -2339,7 +2522,7 @@ async function handleIncoming(msg) {
   const mask = maskJid(jid);
 
   // (v1.5.0) رسالة من أحمد نفسه من تلفونه (مش من البوت): بتلغي مؤقت الاستلام
-  // وبيبدأ عد 5 دقائق جديد، والبوت بيضل ساكت لحد ما يرجع. رسائل البوت نفسه
+  // وبيبدأ عد دقيقة ونصف (90 ثانية) جديد، والبوت بيضل ساكت لحد ما يرجع. رسائل البوت نفسه
   // (صدى الإرسال) بتتفلتر بـ isOwnSentId وما بتوصل هون.
   if (key.fromMe) {
     if (isOwnSentId(key.id)) return;
@@ -2375,14 +2558,24 @@ async function handleIncoming(msg) {
   if (text) {
     logBotMessage(mask, 'in', 'text', text);
     if (paused) return;
-    const reply = await buildReply(text, jid);
-    await sendWhatsApp(jid, reply);
-    logBotMessage(mask, 'out', 'text', reply);
-    // (v1.5.0) رسالة تانية معلّقة (مثل العربون بعد «تم استلام طلبك»)
-    const extra = takeExtraReply(jid);
-    if (extra) {
-      await sendWhatsApp(jid, extra);
-      logBotMessage(mask, 'out', 'text', extra);
+    // (v1.5.7) شفرة العميل بتنجاب بالتوازي مع بناء الرد، والرد بيطلع
+    // بتأخير بشري («يكتب…» + قراءة قبل الرد مباشرة).
+    const codePromise = ensureCustomerCode(jid, session);
+    const hr = startHumanReply(jid, key);
+    try {
+      let reply = await buildReply(text, jid);
+      reply = withCustomerCode(session, reply, await codePromise);
+      await hr.send(reply);
+      logBotMessage(mask, 'out', 'text', reply);
+      // (v1.5.0) رسالة تانية معلّقة (مثل العربون بعد «تم استلام طلبك»)
+      const extra = takeExtraReply(jid);
+      if (extra) {
+        await sendWhatsApp(jid, extra);
+        logBotMessage(mask, 'out', 'text', extra);
+      }
+    } catch (err) {
+      await hr.cancel();
+      throw err;
     }
     return;
   }
@@ -2390,33 +2583,46 @@ async function handleIncoming(msg) {
     logBotMessage(mask, 'in', 'image', '📷 صورة (إيصال محتمل)');
     if (paused) return;
     session._imageMsg = msg;
-    if (caption) {
-      // الصورة وصلت مع تعليق — التعليق بيمر على العقل، وعلامة _withImage
-      // بتخلي حالة «بانتظار الوصل» تعرف إن الصورة موجودة فعلاً.
-      session._withImage = true;
-      const reply = await buildReply(caption, jid);
-      await sendWhatsApp(jid, reply);
-      logBotMessage(mask, 'out', 'text', reply);
-      const extra = takeExtraReply(jid);
-      if (extra) {
-        await sendWhatsApp(jid, extra);
-        logBotMessage(mask, 'out', 'text', extra);
+    // (v1.5.7) رد بشري + شفرة عميل بأول تواصل — زي فرع النص.
+    const codePromise = ensureCustomerCode(jid, session);
+    const hr = startHumanReply(jid, key);
+    try {
+      if (caption) {
+        // الصورة وصلت مع تعليق — التعليق بيمر على العقل، وعلامة _withImage
+        // بتخلي حالة «بانتظار الوصل» تعرف إن الصورة موجودة فعلاً.
+        session._withImage = true;
+        let reply = await buildReply(caption, jid);
+        reply = withCustomerCode(session, reply, await codePromise);
+        await hr.send(reply);
+        logBotMessage(mask, 'out', 'text', reply);
+        const extra = takeExtraReply(jid);
+        if (extra) {
+          await sendWhatsApp(jid, extra);
+          logBotMessage(mask, 'out', 'text', extra);
+        }
+        session._imageMsg = null;
+      } else if (session.state === 'awaiting_bookreq_deposit' && session.bookreq) {
+        // (v1.5.0) صورة وصل العربون لطلب كتاب — بتتحلل، وبتنحفظ الحالة deposit
+        let reply = await handleBookRequestDeposit(jid, session, msg);
+        reply = withCustomerCode(session, reply, await codePromise);
+        await hr.send(reply);
+        logBotMessage(mask, 'out', 'text', reply);
+      } else if (session.state === 'awaiting_receipt' && session.purchase) {
+        let reply = await handlePurchaseReceipt(jid, session);
+        reply = withCustomerCode(session, reply, await codePromise);
+        await hr.send(reply);
+        logBotMessage(mask, 'out', 'text', reply);
+      } else {
+        session._imageMsg = null;
+        let reply = buildNonTextReply('image');
+        reply = withCustomerCode(session, reply, await codePromise);
+        await hr.send(reply);
+        logBotMessage(mask, 'out', 'text', reply);
       }
+    } catch (err) {
       session._imageMsg = null;
-    } else if (session.state === 'awaiting_bookreq_deposit' && session.bookreq) {
-      // (v1.5.0) صورة وصل العربون لطلب كتاب — بتتحلل، وبتنحفظ الحالة deposit
-      const reply = await handleBookRequestDeposit(jid, session, msg);
-      await sendWhatsApp(jid, reply);
-      logBotMessage(mask, 'out', 'text', reply);
-    } else if (session.state === 'awaiting_receipt' && session.purchase) {
-      const reply = await handlePurchaseReceipt(jid, session);
-      await sendWhatsApp(jid, reply);
-      logBotMessage(mask, 'out', 'text', reply);
-    } else {
-      session._imageMsg = null;
-      const reply = buildNonTextReply('image');
-      await sendWhatsApp(jid, reply);
-      logBotMessage(mask, 'out', 'text', reply);
+      await hr.cancel();
+      throw err;
     }
     return;
   }
@@ -2427,9 +2633,18 @@ async function handleIncoming(msg) {
       : '📄 ملف';
     logBotMessage(mask, 'in', 'other', label);
     if (paused) return;
-    const reply = buildNonTextReply('other');
-    await sendWhatsApp(jid, reply);
-    logBotMessage(mask, 'out', 'text', reply);
+    // (v1.5.7) رد بشري + شفرة عميل بأول تواصل — زي باقي الفروع.
+    const codePromise = ensureCustomerCode(jid, session);
+    const hr = startHumanReply(jid, key);
+    try {
+      let reply = buildNonTextReply('other');
+      reply = withCustomerCode(session, reply, await codePromise);
+      await hr.send(reply);
+      logBotMessage(mask, 'out', 'text', reply);
+    } catch (err) {
+      await hr.cancel();
+      throw err;
+    }
   }
 }
 
@@ -3199,6 +3414,20 @@ module.exports = {
   sendWhatsApp,
   sendWhatsAppCode,
   handleIncoming,
+  // الرد البشري + شفرة العميل (v1.5.7)
+  setHumanDelayMs,
+  getHumanDelayMs,
+  humanDelayMs,
+  setPresenceSender,
+  setReadSender,
+  sendPresence,
+  markRead,
+  startHumanReply,
+  getTakeoverDelayMs,
+  deriveCustomerCode,
+  prettyCustomerCode,
+  ensureCustomerCode,
+  withCustomerCode,
   CODE_TEXT,
   PAIR_PHONE,
   requestPairingCode,
@@ -3259,7 +3488,7 @@ module.exports = {
   analyzeReceiptImage,
   analyzeReceiptImageMsg,
   setMediaDownloader,
-  // الاستلام التلقائي بعد 5 دقائق (v1.5.0)
+  // الاستلام التلقائي بعد 90 ثانية (v1.5.0 — المهلة صارت 90 ثانية في v1.5.7)
   setTakeoverDelayMs,
   armHandoverTimer,
   cancelHandoverTimer,

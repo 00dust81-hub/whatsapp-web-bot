@@ -18,7 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
-  app, sbHeaders, supabaseKeyMode, buildReply, buildNonTextReply, askAI, aiGuard, normalize, applyReplies, getDerived, REPLIES, todayAr,
+  app, sbHeaders, supabaseKeyMode, buildReply, buildNonTextReply, askAI, aiGuard, normalize, applyReplies, getDerived, syncFacts, REPLIES, todayAr,
   normalizePhone, normalizePhoneToJid, sha256Hex,
   setWhatsAppSender, getConnectionState, sendWhatsAppCode, handleIncoming,
   CODE_TEXT, requestPairingCode, setPairingCodeRequester, generatePairingCode,
@@ -28,6 +28,11 @@ const {
   normalizeOrderCode,
   // v1.5.0
   analyzeReceiptImage, setMediaDownloader, setTakeoverDelayMs, fireTakeover,
+  // v1.5.7 — الرد البشري + شفرة العميل
+  setHumanDelayMs, getHumanDelayMs, humanDelayMs,
+  setPresenceSender, setReadSender, sendPresence, markRead, startHumanReply,
+  getTakeoverDelayMs, deriveCustomerCode, prettyCustomerCode,
+  ensureCustomerCode, withCustomerCode,
   discoverLine, extractBookRequestTitle, takeExtraReply,
   saveBookRequest, fetchBookRequests, countBookRequestsNew,
   // قفل اللوحة (C1 — تدقيق 2026-12-01) + دخول بحساب المدير
@@ -38,7 +43,7 @@ const {
   resolveWaVersion, LAST_GOOD_WA_VERSION,
 } = require('./server.js');
 
-const CATALOG_PRICES = [3, 7, 8, 10, 12];
+const CATALOG_PRICES = [3, 4, 5, 6, 7, 8, 10, 12]; // (v1.5.7) أسعار الأقسام الحقيقية: إيمان 3، قصص 4، تنمية/تطوير 5، روايات/أدب 6
 
 function assertNoInventedPrice(text, label) {
   const re = /(\d+(?:[.,]\d+)?)\s*(شيكل|شيقل|₪)/g;
@@ -94,6 +99,7 @@ let fakeMaintId = 0;
 let fakeMaintClock = Date.now();
 // (v1.5.0) طلبات الكتب الوهمية
 const fakeBookRequests = []; // {id, sender_mask, name, site_code, book_title, status, created_at}
+const fakeCustomerCodes = []; // (v1.5.7) {phone_hash, code, created_at}
 let fakeBookReqId = 0;
 let fakeBookReqClock = Date.now();
 // (affiliates) نقرات روابط المسوّقين الوهمية
@@ -342,6 +348,26 @@ function fakeRest(url, opts) {
     }));
     return Promise.resolve({ ok: true, status: 200, json: async () => rows, headers: noHeaders });
   }
+  if (table === 'bot_customer_codes') {
+    // (v1.5.7) شفرة العميل — GET بـ phone_hash=eq. + POST (409 عند التصادم)
+    if (method === 'POST') {
+      const rows = JSON.parse(opts.body);
+      const out = [];
+      for (const r of rows) {
+        if (fakeCustomerCodes.some((c) => c.phone_hash === r.phone_hash || c.code === r.code)) {
+          return Promise.resolve({ ok: false, status: 409, json: async () => ({ message: 'duplicate' }), headers: noHeaders });
+        }
+        const row = { phone_hash: r.phone_hash, code: r.code, created_at: new Date().toISOString() };
+        fakeCustomerCodes.push(row);
+        out.push(row);
+      }
+      return Promise.resolve({ ok: true, status: 201, json: async () => out, headers: noHeaders });
+    }
+    let rows = [...fakeCustomerCodes];
+    const hashEq = u.searchParams.get('phone_hash');
+    if (hashEq && hashEq.startsWith('eq.')) rows = rows.filter((r) => r.phone_hash === decodeURIComponent(hashEq.slice(3)));
+    return Promise.resolve({ ok: true, status: 200, json: async () => rows, headers: noHeaders });
+  }
   if (table === 'affiliate_clicks') {
     // GET — مع دعم ref_code=eq. + limit، الأحدث أولاً
     let rows = [...fakeClicks];
@@ -391,10 +417,26 @@ function fakeRpc(fn, body) {
 
 // ── مرسل واتساب وهمي (بيلتقط الرسايل بدل الإرسال الحقيقي) ────────────────
 const sent = [];
-setWhatsAppSender(async (jid, body) => {
+const eventLog = []; // (v1.5.7) ترتيب الأحداث: composing → read → sent
+async function mockSender(jid, body) {
   sent.push({ jid, body });
+  eventLog.push({ kind: 'sent', jid });
   return { mock: true };
+}
+setWhatsAppSender(mockSender);
+
+// ── (v1.5.7) presence + قراءة وهمية + تأخير بشري سريع بالاختبارات ────────
+const presenceEvents = []; // {jid, presence}
+const readEvents = []; // {jid, key}
+setPresenceSender(async (jid, presence) => {
+  presenceEvents.push({ jid, presence });
+  eventLog.push({ kind: 'presence', presence, jid });
 });
+setReadSender(async (jid, key) => {
+  readEvents.push({ jid, key });
+  eventLog.push({ kind: 'read', jid });
+});
+setHumanDelayMs(5, 15); // سريع عشان باقي الاختبارات ما تبطّأ — السلوك الحقيقي باختبار مخصص
 
 let pass = 0;
 let fail = 0;
@@ -414,12 +456,13 @@ async function check(name, fn) {
   globalThis.fetch = fakeSupabase;
 
   // ── العقل (منقول من بوت Cloud API) ──
-  await check('التحية: رد احترافي + خيارات مرقّمة، بدون أي سؤال', async () => {
+  await check('التحية (v1.5.7): ترحيب احترافي قصير «تفضل، ماذا تريد؟» — بدون قائمة كتب أو أسعار', async () => {
     const r = await buildReply('مرحبا', 't-greet');
     assert.ok(r.includes('د. صلاح زعرب'), 'لا يوجد اسم المتجر');
-    assert.ok(r.includes('1. فإنك بأعيننا') && r.includes('7. مقبرة القرارات الصغيرة'), `لا توجد خيارات مرقّمة: ${r}`);
-    assert.ok(!r.includes('؟'), 'الترحيب لازم ما يسأل الزبون');
-    assert.ok(!r.includes('شو بتحب'), 'الترحيب لسا بيسأل «شو بتحب»');
+    assert.ok(r.includes('ماذا تريد'), `الترحيب لازم يسأل «ماذا تريد»: ${r}`);
+    assert.ok(!r.includes('شيكل'), 'الترحيب لازم ما يذكر أي سعر');
+    assert.ok(!r.includes('فإنك بأعيننا'), 'الترحيب لازم ما يسرد الكتب');
+    assert.ok(!r.includes('1. ') || !r.includes('7. '), 'الترحيب لازم ما يعرض قائمة مرقمة');
   });
 
   await check('التحية (السلام عليكم) → نفس الترحيب الاحترافي', async () => {
@@ -493,10 +536,10 @@ async function check(name, fn) {
     assert.ok(REPLIES.ai.facts.includes('SALAH') && REPLIES.ai.facts.includes('0599624258'));
   });
 
-  await check('رابط المتجر الجديد في الردود والحقائق (GitHub Pages)', async () => {
+  await check('رابط المتجر الجديد في الردود والحقائق (salahzarab.com)', async () => {
     const r = await buildReply('رابط المتجر', 't-url');
-    assert.ok(r.includes('https://00dust81-hub.github.io/'), `الرد: ${r}`);
-    assert.ok(REPLIES.ai.facts.includes('https://00dust81-hub.github.io/'));
+    assert.ok(r.includes('https://salahzarab.com/'), `الرد: ${r}`);
+    assert.ok(REPLIES.ai.facts.includes('https://salahzarab.com/'));
     assert.ok(!r.includes('salahzarabstore.com'), 'لسا في رابط قديم بالرد');
   });
 
@@ -951,13 +994,13 @@ async function check(name, fn) {
   // ── لوحة التحكم (v1.2.0) ──
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  await check('لوحة التحكم: /test-chat — أول «مرحبا» وتاني مرة → الترحيب مع الخيارات، وما بتتسجّل', async () => {
+  await check('لوحة التحكم: /test-chat — أول «مرحبا» وتاني مرة → الترحيب الاحترافي، وما بتتسجّل', async () => {
     const srv = app.listen(0);
     await new Promise((r) => srv.once('listening', r));
     const base = `http://127.0.0.1:${srv.address().port}`;
     try {
       const saved = globalThis.fetch;
-      // (v1.3.1) التحية دايماً بترجع الترحيب مع الخيارات — الذكاء الوهمي هون
+      // (v1.5.7) التحية بترجع الترحيب الاحترافي «ماذا تريد؟» — الذكاء الوهمي هون
       // احتياطي بس، عشان ما تعتمد على الشبكة لو وصلت رسالة للذكاء
       globalThis.fetch = async (url, opts) => {
         if (typeof url === 'string' && url.includes('text.pollinations.ai')) {
@@ -971,11 +1014,11 @@ async function check(name, fn) {
         const f = await first.json();
         assert.ok(f.reply.includes('د. صلاح زعرب'), `الرد الأول: ${f.reply}`);
 
-        // (v1.3.1) تاني «مرحبا» → الترحيب مع الخيارات من جديد، بدون أسئلة
+        // (v1.5.7) تاني «مرحبا» → نفس الترحيب الاحترافي، بلا قائمة كتب أو أسعار
         const second = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t1' }) });
         const s = await second.json();
-        assert.ok(s.reply.includes('1. فإنك بأعيننا'), `الرد التاني لازم يكون الترحيب مع الخيارات: ${s.reply}`);
-        assert.ok(!s.reply.includes('؟'), 'الترحيب ما لازم يسأل الزبون');
+        assert.ok(s.reply.includes('ماذا تريد'), `الرد التاني لازم يكون الترحيب الاحترافي: ${s.reply}`);
+        assert.ok(!s.reply.includes('شيكل'), 'الترحيب ما لازم يذكر أسعار');
 
         // جلسة جديدة → الترحيب من جديد
         const fresh = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'panel-t2' }) });
@@ -1182,7 +1225,7 @@ async function check(name, fn) {
     assert.ok(r.includes('الكون كله يسبح لله') && r.includes('8 شيكل'), `الرد: ${r}`);
     assert.ok(r.includes('ماذا لو آخر صلاتك تصلي به') && r.includes('12 شيكل'), `الرد: ${r}`);
     assert.ok(!r.includes('مش موجود'), 'البوت لسا بيقول مش موجود!');
-    assert.ok(r.includes('https://00dust81-hub.github.io/'), 'لا يوجد رابط المتجر');
+    assert.ok(r.includes('https://salahzarab.com/'), 'لا يوجد رابط المتجر');
   });
 
   await check('v1.3.0: مواضيع — صلاة وقصص وغزة وتطوير ذات', async () => {
@@ -1201,7 +1244,7 @@ async function check(name, fn) {
     const r = await buildReply('كم سعر كتاب السحر الأسود', 'v13-fake2');
     assert.ok(r.includes('ما لقيت كتاب'), `الرد: ${r}`);
     assert.ok(r.includes('فإنك بأعيننا') && r.includes('مقبرة القرارات الصغيرة'), `الرد: ${r}`);
-    assert.ok(r.includes('https://00dust81-hub.github.io/'), `الرد: ${r}`);
+    assert.ok(r.includes('https://salahzarab.com/'), `الرد: ${r}`);
     assert.ok(!r.includes('السحر الأسود'), 'البوت كرر الاسم الوهمي');
     assertNoInventedPrice(r, 'عنوان مش موجود');
   });
@@ -1297,7 +1340,7 @@ async function check(name, fn) {
       const r = await buildReply('هاد؟', 'v13-dunno');
       assert.ok(r.includes('؟'), `الرد: ${r}`);
       assert.ok(r.includes('الكتب') && r.includes('كيف أشتري'), `الرد: ${r}`);
-      assert.ok(r.includes('https://00dust81-hub.github.io/'), `الرد: ${r}`);
+      assert.ok(r.includes('https://salahzarab.com/'), `الرد: ${r}`);
       const bad = ['ما بعرف', 'لا اعرف', 'مش عارف', 'ما عندي فكره', 'لا ادري'];
       for (const p of bad) assert.ok(!normalize(r).includes(p), `الرد فيه «${p}»: ${r}`);
     } finally {
@@ -1355,7 +1398,7 @@ async function check(name, fn) {
       }
       assert.ok(captured.includes('تاريخ اليوم'), 'الـ prompt ما فيه تاريخ اليوم');
       assert.ok(captured.includes(todayAr()), `الـ prompt ما فيه تاريخ اليوم الصحيح: ${todayAr()}`);
-      assert.ok(captured.includes('المسابقة'), 'الـ prompt ما فيه المسابقة');
+      assert.ok(!captured.includes('اربح 100 دولار'), 'المسابقة المنتهية لازم تنشال من الـ prompt');
       assert.ok(captured.includes('لا تؤكد أي موعد'), 'الـ prompt ما فيه قاعدة المواعيد');
       assert.ok(captured.includes('ما بعرف'), 'الـ prompt لازم يذكر منع «ما بعرف» صراحة');
       assert.ok(captured.includes('مكتبتي'), 'الـ prompt لازم يذكر آلية التسليم («مكتبتي»)');
@@ -1414,8 +1457,8 @@ async function check(name, fn) {
 
   await check('v1.3.1: خيارات مرقّمة — «3» بعد الترحيب → الكتاب 3، و«2» بعد قائمة مواضيع → التاني بالقائمة', async () => {
     const g = await buildReply('السلام عليكم', 'v131-opt1');
-    assert.ok(g.includes('1. فإنك بأعيننا') && g.includes('7. مقبرة القرارات الصغيرة'), `الترحيب: ${g}`);
-    assert.ok(!g.includes('؟'), 'الترحيب لازم ما يسأل الزبون');
+    assert.ok(g.includes('ماذا تريد'), `الترحيب: ${g}`);
+    assert.ok(!g.includes('شيكل'), 'الترحيب لازم ما يذكر أسعار');
     const third = await buildReply('3', 'v131-opt1');
     assert.ok(third.includes('ملامح غزة') && third.includes('10 شيكل'), `«3» بعد الترحيب: ${third}`);
     await buildReply('هل يوجد كتاب ايمان', 'v131-opt2');
@@ -1488,7 +1531,7 @@ async function check(name, fn) {
         assert.strictEqual(noSock.status, 503);
         assert.strictEqual((await noSock.json()).reason, 'whatsapp_not_connected');
       } finally {
-        setWhatsAppSender(async (jj, body) => { sent.push({ jid: jj, body }); return { mock: true }; });
+        setWhatsAppSender(mockSender);
       }
     } finally {
       srv.close();
@@ -1497,9 +1540,8 @@ async function check(name, fn) {
 
   await check('v1.3.1: ذكاء بدون استجواب — «السلام عليكم» ترحيب + خيارات، و«هاد؟» سؤال واحد بس', async () => {
     const g = await buildReply('السلام عليكم', 'v131-smart1');
-    assert.ok(g.includes('1. فإنك بأعيننا'), `الترحيب: ${g}`);
-    assert.ok(!g.includes('؟'), 'الترحيب فيه علامة استفهام — البوت عم يسأل');
-    assert.ok(!g.includes('شو بتحب'), 'الترحيب لسا بيسأل «شو بتحب»');
+    assert.ok(g.includes('ماذا تريد'), `الترحيب: ${g}`);
+    assert.ok(!g.includes('شيكل'), 'الترحيب لازم ما يذكر أسعار');
     const saved = globalThis.fetch;
     globalThis.fetch = async (url, opts) => {
       if (typeof url === 'string' && url.includes('text.pollinations.ai')) return { ok: false, status: 402, text: async () => '' };
@@ -1519,14 +1561,12 @@ async function check(name, fn) {
     const greetingsAr = ['السلام عليكم', 'مرحبا', 'هلا', 'أهلا', 'صباح الخير', 'مساء الخير', 'كيفك', 'كيف حالك', 'هاي'];
     for (let i = 0; i < greetingsAr.length; i++) {
       const r = await buildReply(greetingsAr[i], `v131-greet-${i}`);
-      assert.ok(r.includes('د. صلاح زعرب') && r.includes('1. فإنك بأعيننا'), `تحية «${greetingsAr[i]}»: ${r.slice(0, 80)}`);
-      assert.ok(!r.includes('؟'), `تحية «${greetingsAr[i]}» فيها سؤال`);
+      assert.ok(r.includes('د. صلاح زعرب') && r.includes('ماذا تريد'), `تحية «${greetingsAr[i]}»: ${r.slice(0, 80)}`);
     }
     const greetingsEn = ['hello', 'hi'];
     for (let i = 0; i < greetingsEn.length; i++) {
       const r = await buildReply(greetingsEn[i], `v131-greet-en-${i}`);
-      assert.ok(r.includes('Dr. Salah Zarab') && r.includes('1. فإنك بأعيننا'), `تحية «${greetingsEn[i]}»: ${r.slice(0, 100)}`);
-      assert.ok(!r.includes('؟'), `تحية «${greetingsEn[i]}» فيها سؤال`);
+      assert.ok(r.includes('Dr. Salah Zarab') && r.includes('what would you like'), `تحية «${greetingsEn[i]}»: ${r.slice(0, 100)}`);
     }
     const wantBook = ['بدي كتاب', 'عايز كتاب', 'أريد كتاباً', 'في كتب؟', 'شو عندكم كتب'];
     for (let i = 0; i < wantBook.length; i++) {
@@ -1625,7 +1665,7 @@ async function check(name, fn) {
       assert.ok(sent[0].body.includes('تم تأكيد الدفع'), `الرسالة: ${sent[0].body}`);
       assert.ok(sent[0].body.includes('ملامح غزة'), `الرسالة لازم فيها الكتاب: ${sent[0].body}`);
       assert.ok(sent[0].body.includes('ZR-ABC234'), `الرسالة لازم فيها الكود: ${sent[0].body}`);
-      assert.ok(sent[0].body.includes('https://00dust81-hub.github.io/'), `الرسالة لازم فيها رابط المتجر: ${sent[0].body}`);
+      assert.ok(sent[0].body.includes('https://salahzarab.com/'), `الرسالة لازم فيها رابط المتجر: ${sent[0].body}`);
       assert.ok(!sent[0].body.includes('شفرتك'), `الرسالة لسا فيها سؤال شفرة: ${sent[0].body}`);
 
       // تأكيد تاني → already_done وبدون رسالة تانية
@@ -1783,7 +1823,7 @@ async function check(name, fn) {
     const panelPath = path.join(__dirname, 'bot-panel', 'index.html');
     const panel = fs.readFileSync(panelPath, 'utf8');
     assert.ok(panel.includes('🏪 إدارة المتجر'), 'اللوحة ما فيها قسم إدارة المتجر');
-    assert.ok(panel.includes('https://00dust81-hub.github.io/#/admin'), 'رابط إدارة المتجر مش موجود');
+    assert.ok(panel.includes('https://salahzarab.com/#/admin'), 'رابط إدارة المتجر مش موجود');
     assert.ok(panel.includes("'_blank'"), 'رابط إدارة المتجر لازم يفتح بتبويب جديد');
     assert.ok(panel.includes('🔧 الصيانة — لسند'), 'قسم الصيانة مش موسوم «لسند»');
     assert.ok(panel.includes('لسند</span>'), 'تذاكر الصيانة مش موسومة «لسند»');
@@ -1958,14 +1998,15 @@ async function check(name, fn) {
     assert.ok(REPLIES.replies.bookreq_confirmed.includes('تم تأكيد طلب كتابك'), 'إتمام طلب الكتاب لازم يحافظ على جملة التأكيد');
     assert.ok(REPLIES.en.bookreq_confirmed.includes('{code}'), 'إتمام طلب الكتاب الإنجليزي لازم فيه الكود');
     // حقائق الذكاء والـ prompt ما عاد فيهم أي أمر بطلب الشفرة
-    assert.ok(!REPLIES.ai.facts.includes('10 أرقام'), 'الحقائق لسا فيها «10 أرقام»');
+    assert.ok(REPLIES.ai.facts.includes('شفرة العميل'), 'الحقائق لازم تشرح شفرة العميل التلقائية');
+    assert.ok(REPLIES.ai.facts.includes('تلقائياً'), 'الحقائق لازم تقول إن الشفرة بتنبعت تلقائياً');
     assert.ok(!REPLIES.ai.facts.includes('بيطلب شفرته'), 'الحقائق لسا فيها طلب شفرة');
     assert.ok(!REPLIES.ai.system_prompt.includes('اطلب شفرته'), 'الـ prompt لسا فيه طلب شفرة');
     assert.ok(REPLIES.ai.facts.includes('ZR-XXXXXX'), 'الحقائق لازم تشرح شفرة الكتاب');
     // قالب syncFacts (بيعيد توليد الحقائق عند كل /config) — لازم يكون محدّث كمان
     applyReplies(JSON.parse(JSON.stringify(REPLIES)));
     const facts = getDerived().facts;
-    assert.ok(!facts.includes('10 أرقام'), 'حقائق syncFacts لسا فيها «10 أرقام»');
+    assert.ok(facts.includes('شفرة العميل'), 'حقائق syncFacts لازم تشرح شفرة العميل التلقائية');
     assert.ok(!facts.includes('بيطلب شفرته'), 'حقائق syncFacts لسا فيها طلب شفرة');
     assert.ok(facts.includes('ZR-XXXXXX'), 'حقائق syncFacts لازم تشرح شفرة الكتاب');
   });
@@ -1994,7 +2035,7 @@ async function check(name, fn) {
       assert.strictEqual(sent[0].jid, jid);
       assert.ok(sent[0].body.includes('فإنك بأعيننا'), `الرسالة: ${sent[0].body}`);
       assert.ok(sent[0].body.includes(okBody.code), `الرسالة لازم فيها الكود: ${sent[0].body}`);
-      assert.ok(sent[0].body.includes('https://00dust81-hub.github.io/'), `الرسالة لازم فيها الرابط: ${sent[0].body}`);
+      assert.ok(sent[0].body.includes('https://salahzarab.com/'), `الرسالة لازم فيها الرابط: ${sent[0].body}`);
       // كود غلط من اللوحة على طلب جديد → 400 والطلب بضل بانتظار التأكيد
       fakePurchClock += 1000;
       fakePurchases.push({ id: ++fakePurchId, sender_mask: '3458', book_n: 2, book_title: 'وجدت نفسي', method: 'palpay', status: 'awaiting_confirm', site_code: null, bank_needed: false, created_at: new Date(fakePurchClock).toISOString() });
@@ -2265,6 +2306,10 @@ async function check(name, fn) {
       const store = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`, { headers: { Origin: 'https://00dust81-hub.github.io' } });
       assert.strictEqual(store.status, 200);
       assert.strictEqual(store.headers.get('access-control-allow-origin'), 'https://00dust81-hub.github.io', 'أصل المتجر لازم ياخد سماح CORS');
+      // (v1.5.7) المتجر على salahzarab.com — لازم ياخد سماح كمان
+      const live = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`, { headers: { Origin: 'https://salahzarab.com' } });
+      assert.strictEqual(live.status, 200);
+      assert.strictEqual(live.headers.get('access-control-allow-origin'), 'https://salahzarab.com', 'أصل المتجر الجديد (salahzarab.com) لازم ياخد سماح CORS');
       const evil = await realFetch(`${base}/verify-order-code?code=ZR-ZZZZ99`, { headers: { Origin: 'https://evil.example.com' } });
       assert.strictEqual(evil.status, 200);
       assert.strictEqual(evil.headers.get('access-control-allow-origin'), null, 'أصل غريب ما لازم ياخد سماح CORS');
@@ -2477,13 +2522,13 @@ async function check(name, fn) {
     assert.strictEqual(bad2, null, 'بدون allowAnyPrice، مبلغ غير كتالوجي لازم يترفض');
   });
 
-  await check('v1.5.0: استلام تلقائي — أحمد بيرد خلال دقيقتين → البوت بيضل ساكت، وبعد 5 دقائق صمت بيرجع', async () => {
+  await check('v1.5.0: استلام تلقائي — أحمد بيرد خلال دقيقتين → البوت بيضل ساكت، وبعد 90 ثانية صمت بيرجع', async () => {
     setTakeoverDelayMs(150);
     try {
       sent.length = 0;
       const jid = '970599000101@s.whatsapp.net';
       await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'بدي صاحب المتجر' } });
-      assert.ok(sent.some((s) => s.body.startsWith('جاري')), 'لازم البوت يقول «جاري»');
+      assert.ok(sent.some((s) => s.body.includes('جاري')), 'لازم البوت يقول «جاري»');
       sent.length = 0;
       await new Promise((r) => setTimeout(r, 50));
       // أحمد بيرد من تلفونه — البوت ما بيرد على رسالته
@@ -2497,17 +2542,17 @@ async function check(name, fn) {
       await new Promise((r) => setTimeout(r, 400));
       assert.ok(sent.some((s) => s.body.includes('لسا معك')), `البوت لازم يرجع بعد الصمت: ${JSON.stringify(sent.map((s) => s.body))}`);
     } finally {
-      setTakeoverDelayMs(5 * 60 * 1000);
+      setTakeoverDelayMs(90 * 1000);
     }
   });
 
-  await check('v1.5.0: استلام تلقائي — 5 دقائق صمت بدون رد أحمد → البوت بيرجع، وبعدها بيرد عادي', async () => {
+  await check('v1.5.0: استلام تلقائي — 90 ثانية صمت بدون رد أحمد → البوت بيرجع، وبعدها بيرد عادي', async () => {
     setTakeoverDelayMs(120);
     try {
       sent.length = 0;
       const jid = '970599000102@s.whatsapp.net';
       await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'بدي صاحب المتجر' } });
-      assert.ok(sent.some((s) => s.body.startsWith('جاري')), 'لازم البوت يقول «جاري»');
+      assert.ok(sent.some((s) => s.body.includes('جاري')), 'لازم البوت يقول «جاري»');
       sent.length = 0;
       await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'لسا هون؟' } });
       assert.strictEqual(sent.length, 0, 'البوت لازم يسكت بعد «جاري»');
@@ -2517,7 +2562,7 @@ async function check(name, fn) {
       await handleIncoming({ key: { remoteJid: jid, fromMe: false }, message: { conversation: 'بدي كتاب' } });
       assert.ok(sent.length > 0, 'بعد الاستلام البوت لازم يرد عادي');
     } finally {
-      setTakeoverDelayMs(5 * 60 * 1000);
+      setTakeoverDelayMs(90 * 1000);
     }
   });
 
@@ -2532,7 +2577,97 @@ async function check(name, fn) {
       await new Promise((r) => setTimeout(r, 350));
       assert.strictEqual(sent.length, 0, 'ما لازم يبعت متابعة إذا الزبون ما بستنى رد');
     } finally {
-      setTakeoverDelayMs(5 * 60 * 1000);
+      setTakeoverDelayMs(90 * 1000);
+    }
+  });
+
+  // ── v1.5.7 — البوت الاحترافي ──────────────────────────────────────────
+  await check('v1.5.7: مهلة الاستلام الافتراضية = 90 ثانية', async () => {
+    assert.strictEqual(getTakeoverDelayMs(), 90 * 1000, `المهلة الافتراضية: ${getTakeoverDelayMs()}ms`);
+  });
+
+  await check('v1.5.7: حقائق الذكاء — 541 كتاب + salahzarab.com، بلا مسابقة وبلا 5 دقائق', async () => {
+    const synced = syncFacts(JSON.parse(JSON.stringify(REPLIES)));
+    assert.ok(synced.ai.facts.includes('541'), 'الحقائق لازم تذكر 541 كتاب');
+    assert.ok(synced.ai.facts.includes('https://salahzarab.com/'), 'الحقائق لازم فيها رابط المتجر الجديد');
+    assert.ok(!synced.ai.facts.includes('اربح 100 دولار'), 'المسابقة المنتهية لازم تنشال من الحقائق');
+    assert.ok(!synced.ai.facts.includes('5 دقائق'), 'الـ 5 دقائق لازم تنشال من الحقائق');
+    assert.ok(synced.ai.facts.includes('90 ثانية'), 'الحقائق لازم تذكر مهلة الـ 90 ثانية');
+    assert.ok(synced.ai.facts.includes('شفرة العميل'), 'الحقائق لازم تشرح شفرة العميل التلقائية');
+    assert.strictEqual(REPLIES.ai.facts, synced.ai.facts, 'ملف replies.json لازم يطابق ناتج syncFacts');
+  });
+
+  await check('v1.5.7: شفرة العميل — حتمية من الرقم، 10 أرقام، وبتتبعت مرة واحدة بأول تواصل', async () => {
+    const c1 = deriveCustomerCode('970599000201');
+    const c2 = deriveCustomerCode('970599000201');
+    assert.strictEqual(c1, c2, 'نفس الرقم لازم يعطي نفس الشفرة');
+    assert.match(c1, /^[1-9]\d{9}$/, `صيغة الشفرة: ${c1}`);
+    assert.notStrictEqual(c1, deriveCustomerCode('970599000202'), 'رقمين مختلفين لازم شفرتين مختلفتين');
+    assert.strictEqual(prettyCustomerCode(c1).replace(/\s/g, ''), c1, 'التجميع بأزواج ما لازم يغيّر الأرقام');
+    fakeCustomerCodes.length = 0;
+    sent.length = 0; eventLog.length = 0;
+    const jid = '970599000201@s.whatsapp.net';
+    await handleIncoming({ key: { remoteJid: jid, fromMe: false, id: '3EB0CC010001' }, message: { conversation: 'مرحبا' } });
+    assert.strictEqual(sent.length, 1, 'لازم رد واحد بأول تواصل');
+    assert.ok(sent[0].body.includes('شفرتك بالمتجر'), `الرد لازم فيه الشفرة: ${sent[0].body}`);
+    assert.ok(sent[0].body.includes('ماذا تريد'), 'الرد لازم فيه الترحيب الجديد');
+    assert.ok(sent[0].body.replace(/\s/g, '').includes(c1), 'الشفرة نفسها لازم تكون بالرد');
+    assert.strictEqual(fakeCustomerCodes.length, 1, 'الشفرة لازم تنحفظ بالجدول');
+    assert.strictEqual(fakeCustomerCodes[0].code, c1);
+    sent.length = 0;
+    await handleIncoming({ key: { remoteJid: jid, fromMe: false, id: '3EB0CC010002' }, message: { conversation: 'بدي اشتري' } });
+    assert.ok(sent.length >= 1, 'لازم رد على الرسالة التانية');
+    assert.ok(!sent[0].body.includes('شفرتك بالمتجر'), 'الشفرة ما لازم تنعاد بتاني رسالة');
+  });
+
+  await check('v1.5.7: رد بشري — «يكتب…» ثم قراءة ثم الرد، والكل خلال 10 ثوانٍ', async () => {
+    sent.length = 0; eventLog.length = 0; presenceEvents.length = 0; readEvents.length = 0;
+    const jid = '970599000203@s.whatsapp.net';
+    const t0 = Date.now();
+    await handleIncoming({ key: { remoteJid: jid, fromMe: false, id: '3EB0CC020001' }, message: { conversation: 'مرحبا' } });
+    const elapsed = Date.now() - t0;
+    assert.ok(presenceEvents.some((e) => e.presence === 'composing'), 'لازم يبعت «يكتب…»');
+    assert.ok(readEvents.length >= 1, 'لازم يبعت إشعار قراءة قبل الرد');
+    assert.strictEqual(sent.length, 1, 'لازم رد واحد');
+    const firstComposing = eventLog.findIndex((e) => e.kind === 'presence' && e.presence === 'composing');
+    const readIdx = eventLog.findIndex((e) => e.kind === 'read');
+    const sentIdx = eventLog.findIndex((e) => e.kind === 'sent');
+    assert.ok(firstComposing === 0, '«يكتب…» لازم تكون أول حدث');
+    assert.ok(readIdx !== -1 && sentIdx !== -1 && readIdx < sentIdx, 'القراءة لازم تيجي قبل الرد');
+    assert.ok(elapsed >= 5, `الرد أخد ${elapsed}ms — التأخير البشري ما اشتغل`);
+    assert.ok(elapsed < 10000, `الرد أخد ${elapsed}ms — لازم أقل من 10 ثوانٍ`);
+  });
+
+  await check('v1.5.7: التأخير البشري الافتراضي 4–8 ثوانٍ (وسقف 10 ثوانٍ)', async () => {
+    setHumanDelayMs(null);
+    try {
+      const d = humanDelayMs('x'.repeat(100));
+      assert.ok(d >= 4000 && d <= 8000, `التأخير الافتراضي: ${d}ms`);
+      assert.ok(humanDelayMs('x'.repeat(1000)) <= 8000, 'التأخير ما بيتجاوز 8 ثوانٍ مهما طال الرد');
+      sent.length = 0;
+      const jid = '970599000204@s.whatsapp.net';
+      const t0 = Date.now();
+      await handleIncoming({ key: { remoteJid: jid, fromMe: false, id: '3EB0CC030001' }, message: { conversation: 'مرحبا' } });
+      const elapsed = Date.now() - t0;
+      assert.ok(elapsed >= 4000 && elapsed < 10000, `الرد البشري أخد ${elapsed}ms — لازم بين 4 و10 ثوانٍ`);
+      assert.strictEqual(sent.length, 1);
+    } finally {
+      setHumanDelayMs(5, 15);
+    }
+  });
+
+  await check('v1.5.7: /test-chat — الترحيب الجديد بلا أسعار', async () => {
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const res = await botFetch(`${base}/test-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'مرحبا', sessionId: 'v157-greet' }) });
+      assert.strictEqual(res.status, 200);
+      const body = await res.json();
+      assert.ok(body.reply.includes('ماذا تريد'), `الترحيب: ${body.reply}`);
+      assert.ok(!body.reply.includes('شيكل'), 'الترحيب لازم ما يذكر أسعار');
+    } finally {
+      srv.close();
     }
   });
 
@@ -2572,7 +2707,7 @@ async function check(name, fn) {
       assert.ok(sent[0].body.includes('تم تأكيد طلب كتابك'), `الرسالة: ${sent[0].body}`);
       assert.ok(sent[0].body.includes('كتاب الطبخ'), `الرسالة لازم فيها الكتاب: ${sent[0].body}`);
       assert.ok(sent[0].body.includes(okBody.code), `الرسالة لازم فيها الكود: ${sent[0].body}`);
-      assert.ok(sent[0].body.includes('https://00dust81-hub.github.io/'), `الرسالة لازم فيها رابط المتجر: ${sent[0].body}`);
+      assert.ok(sent[0].body.includes('https://salahzarab.com/'), `الرسالة لازم فيها رابط المتجر: ${sent[0].body}`);
       // تأكيد تاني → already
       const againRes = await botFetch(`${base}/book-requests/${id}/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
       assert.strictEqual((await againRes.json()).already, true);
