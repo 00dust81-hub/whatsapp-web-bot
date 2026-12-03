@@ -19,3 +19,13 @@ services:
         value: https://wmwajhsezmpghnfkwatx.supabase.co
       - key: SUPABASE_ANON_KEY
         sync: false
+      # الدفع عبر جوال بي (v1.5.8 — MaalCards Corporate API):
+      # القيم تُدخل من Dashboard → Environment فقط — أبداً لا تُكتب هنا.
+      # MAALCARDS_MANAGER_ID: رقم المشترك (166).
+      # MAALCARDS_USERNAME / MAALCARDS_PASSWORD: حساب الشركة من دليل الربط.
+      - key: MAALCARDS_MANAGER_ID
+        value: "166"
+      - key: MAALCARDS_USERNAME
+        sync: false
+      - key: MAALCARDS_PASSWORD
+        sync: false

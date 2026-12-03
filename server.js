@@ -366,7 +366,7 @@ app.use((req, res, next) => {
 // كل شي تاني — بما فيه /qr و /qr.png و /pair (تسليم الجلسة — الأولوية
 // القصوى) و /config و /pause و /stop وكل قراءات اللوحة — بيحتاج
 // Authorization: Bearer <PANEL_TOKEN> أو رمز جلسة صادر صالح.
-const PANEL_PUBLIC_PATHS = new Set(['/health', '/status', '/verify-code', '/send-code', '/panel-login', '/verify-order-code']);
+const PANEL_PUBLIC_PATHS = new Set(['/health', '/status', '/verify-code', '/send-code', '/panel-login', '/verify-order-code', '/api/jawwal/send_otp', '/api/jawwal/confirm']);
 function requirePanelAuth(req, res, next) {
   if (req.method === 'OPTIONS') return next();
   if (PANEL_PUBLIC_PATHS.has(req.path)) return next();
@@ -3127,6 +3127,331 @@ app.get('/referrals', async (req, res) => {
     return sendError(res, err);
   }
 });
+// ══════════════════════════════════════════════════════════════════════
+// v1.5.8 — الدفع عبر جوال بي (MaalCards Corporate API)
+// ──────────────────────────────────────────────────────────────────────
+// المتجر موقع ثابت بلا خادم، فالأسرار لا تعيش فيه: هذا السيرفر هو
+// الوكيل الوحيد. العميل يرسل (الجوال + slug الكتاب) فقط — السعر يُحدَّد
+// هنا من الكتالوج الحقيقي، ولا يُقبل أي مبلغ من العميل أبداً.
+// الدليل: دخول ← توكن ساعة ← send_otp ← confirm_payment. سياسة التوكن
+// صارمة: دخول مرة واحدة وإعادة استخدام حتى الانتهاء؛ 429 = توقف ولا
+// تعاود (إعادة المحاولة تمنع الحساب 15 دقيقة).
+// Cloudflare 1010 حجب وكيل Python الافتراضي في اختبار حي (2026-12-03) —
+// لازم User-Agent متصفح عادي، وإلا لا يصل الطلب إلى الـ API أصلاً.
+// الأسرار من Render env فقط (MAALCARDS_*): لا قيمة مكتوبة هنا أبداً.
+// ══════════════════════════════════════════════════════════════════════
+const MAAL_BASE = 'https://api.maalcards.com';
+const MAAL_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const MAAL_TOKEN_MARGIN_MS = 120000; // إعادة الدخول قبل انتهاء التوكن بدقيقتين
+function getMaalConfig() {
+  return {
+    managerId: Number(process.env.MAALCARDS_MANAGER_ID || 166),
+    username: (process.env.MAALCARDS_USERNAME || '').trim(),
+    password: (process.env.MAALCARDS_PASSWORD || '').trim(),
+  };
+}
+function maalConfigured() {
+  const c = getMaalConfig();
+  return Boolean(c.username && c.password);
+}
+
+// رقم جوال فلسطيني: 05XXXXXXXX (10 أرقام) — نفس قواعد maal.js في المتجر.
+function normalizeJawwalMobile(input) {
+  let digits = String(input || '').replace(/\D/g, '');
+  if (digits.startsWith('00970')) digits = digits.slice(5);
+  else if (digits.startsWith('970')) digits = digits.slice(3);
+  if (digits.length === 9 && digits.startsWith('5')) digits = '0' + digits;
+  return digits;
+}
+function validJawwalMobile(input) {
+  return /^05\d{8}$/.test(normalizeJawwalMobile(input));
+}
+
+// رسائل عربية صريحة لرموز خطأ MaalCards — بلا أي تفاصيل تقنية للزبون.
+function jawwalErrorText(code) {
+  switch (String(code || '')) {
+    case 'invalid_mobile': return 'رقم الجوال مش صحيح — لازم يبدأ بـ 05 ويكون 10 أرقام.';
+    case 'invalid_slug': return 'الكتاب مش موجود — اختر كتاباً من المتجر وحاول مجدداً.';
+    case 'book_not_found': return 'الكتاب مش موجود في المتجر حالياً.';
+    case 'free_book': return 'هذا الكتاب مجاني — حمّله مباشرة بدون دفع.';
+    case 'invalid_invoice': return 'بيانات الدفع غير مكتملة — ابدأ من جديد.';
+    case 'invalid_otp': return 'الرمز لازم يكون أرقام فقط.';
+    case 'invoice_not_found': return 'انتهت صلاحية الطلب — ابدأ الدفع من جديد.';
+    case 'invoice_expired': return 'انتهت مهلة رمز التحقق — أرسل رمزاً جديداً.';
+    case 'invoice_confirmed': return 'هذا الطلب مدفوع بالفعل.';
+    case 'jawwal_confirm_failed': return 'لم يتم خصم المبلغ — تحقق من رصيد المحفظة أو أعد إرسال الرمز.';
+    case 'jawwal_send_otp_failed': return 'تعذّر إرسال رمز التحقق إلى هذا الرقم — تأكد أنه رقم جوال بي مفعّل.';
+    case 'invalid_credentials': return 'خدمة الدفع غير مهيأة — بلّغ صاحب المتجر.';
+    case 'account_disabled': return 'حساب الدفع موقوف — بلّغ صاحب المتجر.';
+    case 'corporate_api_disabled': return 'الدفع عبر جوال بي موقوف حالياً — استخدم واتساب.';
+    case 'corporate_blocked': return 'الدفع متوقف مؤقتاً — جرّب بعد ربع ساعة أو استخدم واتساب.';
+    case 'token_still_valid': return 'خدمة الدفع مشغولة — جرّب بعد قليل.';
+    case 'rate_limited': return 'محاولات كثيرة — جرّب بعد قليل.';
+    case 'service_not_configured': return 'خدمة الدفع مش مضبوطة بعد — بلّغ صاحب المتجر.';
+    case 'db_error': return 'تعذّر حفظ الدفعة — بلّغ صاحب المتجر برقم الفاتورة.';
+    default: return 'تعذّر إتمام الدفع عبر جوال بي — أعد المحاولة أو استخدم واتساب.';
+  }
+}
+
+// ── توكن MaalCards: واحد لكل الحساب، يُحفظ في الذاكرة ويُعاد استخدامه ──
+let maalToken = null; // { token, expiresAtMs }
+let maalSignInFlight = null; // single-flight: دخول واحد جارٍ فقط
+function clearMaalToken() { maalToken = null; maalSignInFlight = null; } // للاختبارات فقط
+
+async function maalFetch(path, { method = 'POST', body = null, token = null, fetchFn = fetch } = {}) {
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': MAAL_UA };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetchFn(`${MAAL_BASE}${path}`, {
+    method,
+    headers,
+    body: body === null ? undefined : JSON.stringify(body),
+  });
+  let data = null;
+  try { data = await res.json(); } catch { data = null; }
+  return { status: res.status, ok: res.ok, data: data || {} };
+}
+
+function maalApiError(res, fallbackCode) {
+  const inner = res.data && res.data.data;
+  const code = String((res.data && (res.data.code || res.data.error)) || fallbackCode || 'maal_error');
+  const err = new Error(jawwalErrorText(code));
+  err.status = res.status;
+  err.code = code;
+  err.retryAfter = Number((res.data && (res.data.retry_after || (inner && inner.retry_after))) || 0) || 0;
+  err.failureCode = String((inner && inner.failure_code) || '');
+  err.canRetry = inner ? inner.can_retry !== false : true;
+  return err;
+}
+
+async function maalSignIn(fetchFn = fetch) {
+  if (maalToken && maalToken.expiresAtMs - Date.now() > MAAL_TOKEN_MARGIN_MS) return maalToken.token;
+  if (maalSignInFlight) return maalSignInFlight;
+  maalSignInFlight = (async () => {
+    if (!maalConfigured()) {
+      throw Object.assign(new Error('بيانات دخول خدمة الدفع لم تصل إلى الخادم بعد.'), { status: 503, code: 'service_not_configured' });
+    }
+    const cfg = getMaalConfig();
+    const res = await maalFetch('/api/auth/corporate_sign_in', {
+      body: { manager_id: cfg.managerId, username: cfg.username, password: cfg.password },
+      fetchFn,
+    });
+    if (!res.ok) throw maalApiError(res, 'sign_in_failed');
+    const d = res.data.data || res.data;
+    const token = String(d.access_token || d.token || '');
+    if (!token) throw Object.assign(new Error('خدمة الدفع لم ترجع رمز دخول.'), { status: 502, code: 'no_token' });
+    const expiresAtMs = d.expires_at
+      ? new Date(d.expires_at).getTime()
+      : Date.now() + (Number(d.expires_in) || 3600) * 1000;
+    maalToken = { token, expiresAtMs };
+    return token;
+  })();
+  try {
+    return await maalSignInFlight;
+  } finally {
+    maalSignInFlight = null;
+  }
+}
+
+// مكالمة موثّقة مع إعادة دخول واحدة فقط عند 401 token_revoked —
+// وبدون أي حلقة: 429 يُعاد كما هو (إعادة المحاولة تمنع الحساب).
+async function maalAuthed(path, body, fetchFn = fetch) {
+  let token = await maalSignIn(fetchFn);
+  let res = await maalFetch(path, { body, token, fetchFn });
+  if (res.status === 401) {
+    clearMaalToken();
+    token = await maalSignIn(fetchFn);
+    res = await maalFetch(path, { body, token, fetchFn });
+  }
+  return res;
+}
+
+async function maalSendOtp({ mobile, amount, fetchFn = fetch }) {
+  const res = await maalAuthed('/api/jawwal/corporate/send_otp', { mobile_number: mobile, amount }, fetchFn);
+  if (!res.ok) throw maalApiError(res, 'jawwal_send_otp_failed');
+  const d = res.data.data || {};
+  const invoiceId = String(d.cor_invoice_id || '');
+  if (!invoiceId) throw Object.assign(new Error('خدمة الدفع لم ترجع رقم فاتورة.'), { status: 502, code: 'no_invoice' });
+  return { invoiceId, expiresAt: String(d.expires_at || ''), amount: Number(d.amount ?? amount) || 0, mobile: String(d.mobile_number || mobile) };
+}
+
+async function maalConfirmPayment({ invoiceId, otp, fetchFn = fetch }) {
+  const res = await maalAuthed('/api/jawwal/corporate/confirm_payment', { cor_invoice_id: invoiceId, otp }, fetchFn);
+  const d = res.data.data || res.data || {};
+  if (res.ok && res.data.success !== false) {
+    return { ok: true, data: d };
+  }
+  const err = maalApiError(res, 'jawwal_confirm_failed');
+  // إعادة بعد انقطاع اتصال: MaalCards تقول إن الفاتورة مدفوعة أصلاً.
+  if (err.code === 'invoice_confirmed') return { ok: true, already: true, data: d };
+  throw err;
+}
+
+// ── سعر الكتاب الحقيقي من الكتالوج (Supabase — مفتاح الخدمة) ──
+// لا يُقبل أي سعر من العميل: السعر هنا فقط هو ما يُخصم.
+async function fetchStoreBookPrice(slug, fetchFn = fetch) {
+  const clean = String(slug || '').trim();
+  if (!clean) return null;
+  const url = `${SUPABASE_URL}/rest/v1/store_books?select=slug,title,price,currency&slug=eq.${encodeURIComponent(clean)}&limit=1`;
+  const res = await fetchFn(url, { headers: sbHeaders() });
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة الكتالوج.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const r = rows[0];
+  return { slug: String(r.slug || ''), title: String(r.title || ''), price: Number(r.price) || 0, currency: String(r.currency || 'ILS').toUpperCase() };
+}
+
+// ── جدول jawwal_payments (Supabase — مفتاح الخدمة) ──
+async function fetchJawwalPaymentByInvoice(corInvoiceId, fetchFn = fetch) {
+  const url = `${SUPABASE_URL}/rest/v1/jawwal_payments?select=*&cor_invoice_id=eq.${encodeURIComponent(corInvoiceId)}&limit=1`;
+  const res = await fetchFn(url, { headers: sbHeaders() });
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة الدفعات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length ? rows[0] : null;
+}
+
+async function recordJawwalPayment(row, fetchFn = fetch) {
+  const res = await fetchFn(`${SUPABASE_URL}/rest/v1/jawwal_payments`, {
+    method: 'POST',
+    headers: sbHeaders({ Prefer: 'return=representation' }),
+    body: JSON.stringify(row),
+  });
+  if (!res.ok) throw Object.assign(new Error('تعذّر حفظ الدفعة.'), { status: 502, code: 'db_error' });
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) && rows.length ? rows[0] : row;
+}
+
+async function fetchJawwalPayments(limit = 50, fetchFn = fetch) {
+  const lim = Math.max(1, Math.min(200, Number(limit) || 50));
+  const url = `${SUPABASE_URL}/rest/v1/jawwal_payments?select=*&order=confirmed_at.desc&limit=${lim}`;
+  const res = await fetchFn(url, { headers: sbHeaders() });
+  if (!res.ok) throw Object.assign(new Error('تعذّر قراءة الدفعات.'), { status: 502, code: 'db_error' });
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
+// فواتير بانتظار التأكيد (ذاكرة فقط — لتسجيل الكتاب مع الدفعة عند التأكيد).
+const jawwalPending = new Map(); // cor_invoice_id → { slug, title, amount, mobile, at }
+function rememberJawwalInvoice(invoiceId, info) { jawwalPending.set(invoiceId, { ...info, at: Date.now() }); }
+function forgetJawwalInvoice(invoiceId) { jawwalPending.delete(invoiceId); }
+function clearJawwalPending() { jawwalPending.clear(); } // للاختبارات فقط
+
+// حدود معدل لمسارات جوال بي — نفس نمط /verify-order-code (ذاكرة، نسخة واحدة).
+function jawwalRateLimiter(max, windowMs) {
+  const attempts = new Map();
+  return {
+    limited(ip) {
+      const now = Date.now();
+      const a = attempts.get(ip);
+      if (!a) return false;
+      if (now - a.firstAt > windowMs) { attempts.delete(ip); return false; }
+      return a.count >= max;
+    },
+    record(ip) {
+      const now = Date.now();
+      const a = attempts.get(ip);
+      if (!a || now - a.firstAt > windowMs) attempts.set(ip, { count: 1, firstAt: now });
+      else a.count += 1;
+    },
+    clear() { attempts.clear(); },
+  };
+}
+const jawwalSendOtpLimiter = jawwalRateLimiter(5, 15 * 60 * 1000);
+const jawwalConfirmLimiter = jawwalRateLimiter(10, 15 * 60 * 1000);
+function clearJawwalRateLimits() { jawwalSendOtpLimiter.clear(); jawwalConfirmLimiter.clear(); } // للاختبارات فقط
+
+// POST /api/jawwal/send_otp {mobile, slug} — عامة (الزبون بلا توكن)،
+// محدودة 5/15 دقيقة لكل IP. ترجع {cor_invoice_id, expires_at, amount}
+// فقط — توكن MaalCards لا يخرج من السيرفر أبداً.
+app.post('/api/jawwal/send_otp', async (req, res) => {
+  if (!sbConfigured() || !maalConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: jawwalErrorText('service_not_configured') });
+  }
+  const mobile = normalizeJawwalMobile(req.body?.mobile);
+  const slug = String(req.body?.slug || '').trim();
+  if (!validJawwalMobile(mobile)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_mobile', error: jawwalErrorText('invalid_mobile') });
+  }
+  if (!slug) {
+    return res.status(400).json({ ok: false, reason: 'invalid_slug', error: jawwalErrorText('invalid_slug') });
+  }
+  const ip = verifyOrderCodeClientIp(req);
+  if (jawwalSendOtpLimiter.limited(ip)) {
+    return res.status(429).json({ ok: false, reason: 'rate_limited', error: jawwalErrorText('rate_limited') });
+  }
+  jawwalSendOtpLimiter.record(ip);
+  try {
+    const book = await fetchStoreBookPrice(slug);
+    if (!book) return res.status(404).json({ ok: false, reason: 'book_not_found', error: jawwalErrorText('book_not_found') });
+    if (!(book.price > 0)) return res.status(400).json({ ok: false, reason: 'free_book', error: jawwalErrorText('free_book') });
+    const out = await maalSendOtp({ mobile, amount: book.price });
+    rememberJawwalInvoice(out.invoiceId, { slug: book.slug, title: book.title, amount: out.amount, mobile });
+    return res.json({ ok: true, cor_invoice_id: out.invoiceId, expires_at: out.expiresAt, amount: out.amount, mobile: out.mobile });
+  } catch (err) { return sendError(res, err); }
+});
+
+// POST /api/jawwal/confirm {cor_invoice_id, otp, slug?} — عامة، محدودة
+// 10/15 دقيقة لكل IP. عند النجاح تسجّل الدفعة في jawwal_payments
+// (مرة واحدة — إن كانت مسجلة أصلاً ترجع already:true بلا تكرار).
+app.post('/api/jawwal/confirm', async (req, res) => {
+  if (!sbConfigured() || !maalConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: jawwalErrorText('service_not_configured') });
+  }
+  const invoiceId = String(req.body?.cor_invoice_id || '').trim();
+  const otp = String(req.body?.otp || '').trim();
+  const slug = String(req.body?.slug || '').trim();
+  if (!invoiceId) {
+    return res.status(400).json({ ok: false, reason: 'invalid_invoice', error: jawwalErrorText('invalid_invoice') });
+  }
+  if (!/^\d{4,6}$/.test(otp)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_otp', error: jawwalErrorText('invalid_otp') });
+  }
+  const ip = verifyOrderCodeClientIp(req);
+  if (jawwalConfirmLimiter.limited(ip)) {
+    return res.status(429).json({ ok: false, reason: 'rate_limited', error: jawwalErrorText('rate_limited') });
+  }
+  jawwalConfirmLimiter.record(ip);
+  try {
+    const out = await maalConfirmPayment({ invoiceId, otp });
+    const d = out.data || {};
+    const pending = jawwalPending.get(invoiceId);
+    const bookSlug = (pending && pending.slug) || slug;
+    let book = null;
+    if (bookSlug) { try { book = await fetchStoreBookPrice(bookSlug); } catch { book = null; } }
+    const amount = Number(d.amount ?? (pending && pending.amount) ?? (book && book.price) ?? 0) || 0;
+    const mobile = String(d.mobile_number || (pending && pending.mobile) || '');
+    const existing = await fetchJawwalPaymentByInvoice(invoiceId);
+    if (existing) {
+      forgetJawwalInvoice(invoiceId);
+      return res.json({ ok: true, already: true, confirmed: true, jawwal_ref: existing.jawwal_ref || String(d.jawwal_ref || ''), amount });
+    }
+    const row = {
+      cor_invoice_id: invoiceId,
+      jawwal_ref: String(d.jawwal_ref || ''),
+      mobile,
+      book_slug: (book && book.slug) || bookSlug || '',
+      book_title: (book && book.title) || (pending && pending.title) || '',
+      amount,
+      currency: (book && book.currency) || 'ILS',
+      status: 'confirmed',
+      confirmed_at: String(d.confirmed_at || new Date().toISOString()),
+    };
+    const saved = await recordJawwalPayment(row);
+    forgetJawwalInvoice(invoiceId);
+    return res.json({ ok: true, confirmed: true, jawwal_ref: saved.jawwal_ref || row.jawwal_ref, amount: saved.amount ?? amount });
+  } catch (err) { return sendError(res, err); }
+});
+
+// GET /api/jawwal/payments?limit=50 — للمدير فقط (رمز اللوحة أو جلسة صادرة).
+app.get('/api/jawwal/payments', async (req, res) => {
+  if (!sbConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'service_not_configured', error: jawwalErrorText('service_not_configured') });
+  }
+  try {
+    const rows = await fetchJawwalPayments(req.query.limit);
+    return res.json({ ok: true, payments: rows, total: rows.length });
+  } catch (err) { return sendError(res, err); }
+});
+
 // البوت بيبعت للزبون رسالة إتمام: «تم تأكيد الدفع ✅» + الكتاب +
 // شفرة الكتاب + رابط المتجر — والتأكيد بس لما أحمد يضغط، البوت ما
 // بيدّعي تأكيد لحاله أبداً. الشفرة: اللي أحمد كتبها بحقل «الشفرة»
@@ -3434,6 +3759,20 @@ module.exports = {
   setPairingCodeRequester,
   generatePairingCode,
   formatPairCode,
+  // الدفع عبر جوال بي (v1.5.8)
+  normalizeJawwalMobile,
+  validJawwalMobile,
+  jawwalErrorText,
+  maalSignIn,
+  maalSendOtp,
+  maalConfirmPayment,
+  fetchStoreBookPrice,
+  recordJawwalPayment,
+  fetchJawwalPaymentByInvoice,
+  fetchJawwalPayments,
+  clearMaalToken,
+  clearJawwalPending,
+  clearJawwalRateLimits,
   // لوحة التحكم (v1.2.0)
   getActiveReplies,
   getDerived,

@@ -41,6 +41,11 @@ const {
   clearAllPanelLoginAttempts, clearVerifyOrderCodeAttempts,
   // v1.5.1 — حل نسخة واتساب ويب (405)
   resolveWaVersion, LAST_GOOD_WA_VERSION,
+  // v1.5.8 — الدفع عبر جوال بي
+  normalizeJawwalMobile, validJawwalMobile, jawwalErrorText,
+  maalSignIn, maalSendOtp, maalConfirmPayment,
+  fetchStoreBookPrice, recordJawwalPayment, fetchJawwalPaymentByInvoice, fetchJawwalPayments,
+  clearMaalToken, clearJawwalPending, clearJawwalRateLimits,
 } = require('./server.js');
 
 const CATALOG_PRICES = [3, 4, 5, 6, 7, 8, 10, 12]; // (v1.5.7) أسعار الأقسام الحقيقية: إيمان 3، قصص 4، تنمية/تطوير 5، روايات/أدب 6
@@ -67,14 +72,57 @@ const botFetch = (url, opts = {}) => realFetch(url, {
   headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + TEST_PANEL_TOKEN },
 });
 const fakeDb = new Map(); // phone → { hash, createdAt, attempts, used }
+// ── MaalCards وهمية (v1.5.8) ──────────────────────────────────────────
+// سيناريو قابل للبرمجة من الاختبارات + سجل مكالمات لإثبات إعادة استخدام التوكن.
+let fakeMaalScenario = 'ok'; // ok | bad-credentials | token-still-valid | blocked | otp-fail | bad-otp | expired | already
+let fakeMaalRevokeOnce = false; // أول مكالمة موثقة ترجع 401 ثم تنجح (اختبار إعادة الدخول)
+let fakeMaalCalls = []; // {path, body}
+const fakeMaalToken = 'fake-maal-token';
+function fakeMaal(url, opts) {
+  const u = new URL(url);
+  const body = (() => { try { return JSON.parse(opts.body || '{}'); } catch { return {}; } })();
+  fakeMaalCalls.push({ path: u.pathname, body });
+  const noHeaders = { get: () => null };
+  const json = (status, payload) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => payload, headers: noHeaders });
+  if (u.pathname.endsWith('/corporate_sign_in')) {
+    if (fakeMaalScenario === 'bad-credentials') return json(401, { success: false, code: 'invalid_credentials', message: 'bad credentials' });
+    if (fakeMaalScenario === 'token-still-valid') return json(429, { success: false, code: 'token_still_valid', retry_after: 120, attempts_left: 2 });
+    if (fakeMaalScenario === 'blocked') return json(429, { success: false, code: 'corporate_blocked', message: 'blocked' });
+    return json(200, { success: true, data: { access_token: fakeMaalToken, expires_in: 3600, expires_at: new Date(Date.now() + 3600000).toISOString() } });
+  }
+  const auth = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || '';
+  if (fakeMaalRevokeOnce) {
+    fakeMaalRevokeOnce = false;
+    return json(401, { success: false, code: 'token_revoked', message: 'revoked' });
+  }
+  if (auth !== 'Bearer ' + fakeMaalToken) {
+    return json(401, { success: false, code: 'token_revoked', message: 'revoked' });
+  }
+  if (u.pathname.endsWith('/send_otp')) {
+    if (fakeMaalScenario === 'otp-fail') return json(422, { success: false, code: 'jawwal_send_otp_failed', message: 'cannot send' });
+    return json(200, { success: true, message: 'otp sent', data: { cor_invoice_id: 'SADCOR-TEST-001', expires_at: new Date(Date.now() + 600000).toISOString(), amount: Number(body.amount) || 0, mobile_number: body.mobile_number } });
+  }
+  if (u.pathname.endsWith('/confirm_payment')) {
+    if (fakeMaalScenario === 'bad-otp') return json(402, { success: false, code: 'jawwal_confirm_failed', message: 'wrong otp', data: { failure_code: 'wrong_otp', can_retry: true } });
+    if (fakeMaalScenario === 'expired') return json(409, { success: false, code: 'invoice_expired', message: 'expired' });
+    if (fakeMaalScenario === 'already') return json(409, { success: false, code: 'invoice_confirmed', message: 'already paid' });
+    return json(200, { success: true, message: 'payment confirmed', data: { amount: 3.0, confirmed: true, confirmed_at: new Date().toISOString(), cor_invoice_id: body.cor_invoice_id, jawwal_ref: '2923227000001', mobile_number: '0595094659', paid_via: 'sadad_gate', status: 'confirmed' } });
+  }
+  return json(404, { success: false, code: 'not_found' });
+}
+// (v1.5.8) دفعات جوال بي الوهمية + كتابان وهميان للكتالوج
+const fakeJawwalPayments = []; // {cor_invoice_id, jawwal_ref, mobile, book_slug, book_title, amount, currency, status, confirmed_at, created_at}
 function fakeSupabase(url, opts) {
+  if (typeof url === 'string' && url.includes('api.maalcards.com')) {
+    return fakeMaal(url, opts || {});
+  }
   if (typeof url === 'string' && url.includes('/rest/v1/rpc/')) {
     const fn = url.split('/rpc/')[1];
     const body = JSON.parse(opts.body);
     const json = async () => fakeRpc(fn, body);
     return Promise.resolve({ ok: true, status: 200, json });
   }
-  if (typeof url === 'string' && (url.includes('/rest/v1/bot_') || url.includes('/rest/v1/affiliate_'))) {
+  if (typeof url === 'string' && (url.includes('/rest/v1/bot_') || url.includes('/rest/v1/affiliate_') || url.includes('/rest/v1/store_books') || url.includes('/rest/v1/jawwal_payments'))) {
     const r = fakeRest(url, opts || {});
     if (r) return r;
   }
@@ -111,6 +159,36 @@ function fakeRest(url, opts) {
   const method = (opts && opts.method) || 'GET';
   const table = u.pathname.split('/').pop();
   const noHeaders = { get: () => null };
+  // (v1.5.8) كتالوج وهمي لسعر جوال بي: كتاب مدفوع + كتاب مجاني
+  if (table === 'store_books') {
+    if (method === 'GET') {
+      const slugEq = u.searchParams.get('slug');
+      const slug = slugEq && slugEq.startsWith('eq.') ? decodeURIComponent(slugEq.slice(3)) : '';
+      const book = slug === 'test-book'
+        ? { slug: 'test-book', title: 'كتاب تجريبي', price: 3, currency: 'ILS' }
+        : slug === 'free-book'
+          ? { slug: 'free-book', title: 'كتاب مجاني', price: 0, currency: 'ILS' }
+          : null;
+      return Promise.resolve({ ok: true, status: 200, json: async () => (book ? [book] : []), headers: noHeaders });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => [], headers: noHeaders });
+  }
+  // (v1.5.8) جدول دفعات جوال بي الوهمي
+  if (table === 'jawwal_payments') {
+    if (method === 'POST') {
+      const row = JSON.parse(opts.body);
+      const saved = { ...row, id: fakeJawwalPayments.length + 1, created_at: new Date().toISOString() };
+      fakeJawwalPayments.push(saved);
+      return Promise.resolve({ ok: true, status: 201, json: async () => [saved], headers: noHeaders });
+    }
+    let rows = [...fakeJawwalPayments];
+    const invEq = u.searchParams.get('cor_invoice_id');
+    if (invEq && invEq.startsWith('eq.')) rows = rows.filter((r) => r.cor_invoice_id === decodeURIComponent(invEq.slice(3)));
+    rows.sort((a, b) => String(b.confirmed_at || '').localeCompare(String(a.confirmed_at || '')));
+    const lim = Number(u.searchParams.get('limit') || 50);
+    rows = rows.slice(0, lim);
+    return Promise.resolve({ ok: true, status: 200, json: async () => rows, headers: noHeaders });
+  }
   if (table === 'bot_appointments') {
     if (method === 'POST') {
       const rows = JSON.parse(opts.body);
@@ -2872,6 +2950,229 @@ async function check(name, fn) {
     const h = sbHeaders();
     assert.strictEqual(h.apikey, 'test-anon-key');
     assert.strictEqual(h.Authorization, 'Bearer test-anon-key');
+  });
+
+  // ── الدفع عبر جوال بي (v1.5.8) ──────────────────────────────────────
+  // بيانات وهمية للاختبارات بس — أبداً مش قيم حقيقية.
+  process.env.MAALCARDS_MANAGER_ID = '166';
+  process.env.MAALCARDS_USERNAME = 'test-corp-user';
+  process.env.MAALCARDS_PASSWORD = 'test-corp-pass';
+  function resetJawwalTest() {
+    fakeMaalScenario = 'ok';
+    fakeMaalRevokeOnce = false;
+    fakeMaalCalls = [];
+    fakeJawwalPayments.length = 0;
+    clearMaalToken();
+    clearJawwalPending();
+    clearJawwalRateLimits();
+  }
+
+  await check('جوال بي: تطبيع رقم الجوال الفلسطيني والتحقق من صيغته', async () => {
+    assert.strictEqual(normalizeJawwalMobile('059-123-4567'), '0591234567');
+    assert.strictEqual(normalizeJawwalMobile('970591234567'), '0591234567');
+    assert.strictEqual(normalizeJawwalMobile('00970591234567'), '0591234567');
+    assert.strictEqual(normalizeJawwalMobile('591234567'), '0591234567');
+    assert.strictEqual(validJawwalMobile('0591234567'), true);
+    assert.strictEqual(validJawwalMobile('059123456'), false);
+    assert.strictEqual(validJawwalMobile('123'), false);
+    assert.strictEqual(validJawwalMobile(''), false);
+    assert.strictEqual(validJawwalMobile('0691234567'), false);
+  });
+
+  await check('جوال بي: رسائل الخطأ عربية صريحة وبلا رموز تقنية مكشوفة', async () => {
+    assert.ok(jawwalErrorText('invalid_mobile').includes('05'), 'رسالة الجوال لازم تشرح الصيغة');
+    assert.ok(jawwalErrorText('invoice_expired').includes('انتهت'), 'رسالة الانتهاء لازم تكون واضحة');
+    assert.ok(!jawwalErrorText('jawwal_confirm_failed').includes('jawwal_confirm_failed'), 'الرمز التقني ما لازم يظهر للزبون');
+    assert.ok(jawwalErrorText('unknown_code_xyz').length > 5, 'رمز مجهول لازم يرجع رسالة افتراضية');
+  });
+
+  await check('جوال بي: توكن MaalCards يُعاد استخدامه — دخول واحد لمكالمتين', async () => {
+    resetJawwalTest();
+    await maalSendOtp({ mobile: '0591234567', amount: 3 });
+    await maalSendOtp({ mobile: '0591234567', amount: 3 });
+    const signIns = fakeMaalCalls.filter((c) => c.path.endsWith('/corporate_sign_in'));
+    assert.strictEqual(signIns.length, 1, `لازم دخول واحد فقط، صار ${signIns.length}`);
+  });
+
+  await check('جوال بي: 429 token_still_valid — يُعاد كما هو وبلا إعادة محاولة', async () => {
+    resetJawwalTest();
+    fakeMaalScenario = 'token-still-valid';
+    await assert.rejects(maalSignIn(), (e) => e.code === 'token_still_valid' && e.retryAfter === 120);
+    const signIns = fakeMaalCalls.filter((c) => c.path.endsWith('/corporate_sign_in'));
+    assert.strictEqual(signIns.length, 1, 'ممنوع إعادة المحاولة بعد 429');
+  });
+
+  await check('جوال بي: 401 token_revoked — إعادة دخول واحدة فقط ثم تنجح المكالمة', async () => {
+    resetJawwalTest();
+    fakeMaalRevokeOnce = true;
+    const out = await maalSendOtp({ mobile: '0591234567', amount: 3 });
+    assert.strictEqual(out.invoiceId, 'SADCOR-TEST-001');
+    const signIns = fakeMaalCalls.filter((c) => c.path.endsWith('/corporate_sign_in'));
+    assert.strictEqual(signIns.length, 2, `لازم دخولان (أولي + بعد الإلغاء)، صار ${signIns.length}`);
+  });
+
+  await check('جوال بي: تأكيد برمز خاطئ / منتهي / مدفوع أصلاً', async () => {
+    resetJawwalTest();
+    fakeMaalScenario = 'bad-otp';
+    await assert.rejects(maalConfirmPayment({ invoiceId: 'SADCOR-TEST-001', otp: '00000' }), (e) => e.code === 'jawwal_confirm_failed' && e.canRetry === true);
+    fakeMaalScenario = 'expired';
+    await assert.rejects(maalConfirmPayment({ invoiceId: 'SADCOR-TEST-001', otp: '12345' }), (e) => e.code === 'invoice_expired');
+    fakeMaalScenario = 'already';
+    const r = await maalConfirmPayment({ invoiceId: 'SADCOR-TEST-001', otp: '12345' });
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.already, true);
+  });
+
+  await check('جوال بي: سعر الكتاب من الكتالوج الوهمي (لا سعر من العميل)', async () => {
+    resetJawwalTest();
+    const b = await fetchStoreBookPrice('test-book');
+    assert.strictEqual(b.price, 3, 'سعر الكتاب التجريبي لازم يكون 3');
+    assert.strictEqual(b.title, 'كتاب تجريبي');
+    assert.strictEqual(await fetchStoreBookPrice('no-such-book'), null);
+    const free = await fetchStoreBookPrice('free-book');
+    assert.strictEqual(free.price, 0);
+  });
+
+  await check('HTTP جوال بي: /api/jawwal/send_otp — مسار سعيد، والرد بلا أي توكن', async () => {
+    resetJawwalTest();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const res = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book' }) });
+      const body = await res.json();
+      assert.strictEqual(res.status, 200, `send_otp: ${JSON.stringify(body)}`);
+      assert.strictEqual(body.ok, true);
+      assert.strictEqual(body.cor_invoice_id, 'SADCOR-TEST-001');
+      assert.strictEqual(body.amount, 3, 'المبلغ لازم يكون سعر الكتاب الحقيقي (3) لا ما أرسله العميل');
+      assert.ok(!JSON.stringify(body).includes(fakeMaalToken), 'الرد لازم ما يحتوي توكن MaalCards أبداً');
+      assert.ok(!JSON.stringify(body).includes('test-corp'), 'الرد لازم ما يحتوي بيانات الدخول أبداً');
+    } finally { srv.close(); }
+  });
+
+  await check('HTTP جوال بي: send_otp — جوال خاطئ / كتاب مفقود / كتاب مجاني', async () => {
+    resetJawwalTest();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const bad = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '123', slug: 'test-book' }) });
+      assert.strictEqual(bad.status, 400);
+      assert.strictEqual((await bad.json()).reason, 'invalid_mobile');
+      const missing = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'no-such-book' }) });
+      assert.strictEqual(missing.status, 404);
+      assert.strictEqual((await missing.json()).reason, 'book_not_found');
+      const free = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'free-book' }) });
+      assert.strictEqual(free.status, 400);
+      assert.strictEqual((await free.json()).reason, 'free_book');
+    } finally { srv.close(); }
+  });
+
+  await check('HTTP جوال بي: send_otp — حد المعدل 5/15 دقيقة لكل IP', async () => {
+    resetJawwalTest();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      for (let i = 0; i < 5; i++) {
+        const res = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book' }) });
+        assert.strictEqual(res.status, 200, `المحاولة ${i + 1} لازم تنجح`);
+      }
+      const sixth = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book' }) });
+      assert.strictEqual(sixth.status, 429);
+      assert.strictEqual((await sixth.json()).reason, 'rate_limited');
+    } finally { srv.close(); }
+  });
+
+  await check('HTTP جوال بي: تأكيد كامل — دفع يُسجَّل مرة واحدة، وإعادة التأكيد already', async () => {
+    resetJawwalTest();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const send = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book' }) });
+      assert.strictEqual(send.status, 200);
+      const ok = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: '12345', slug: 'test-book' }) });
+      const okBody = await ok.json();
+      assert.strictEqual(ok.status, 200, `confirm: ${JSON.stringify(okBody)}`);
+      assert.strictEqual(okBody.confirmed, true);
+      assert.strictEqual(okBody.jawwal_ref, '2923227000001');
+      assert.strictEqual(fakeJawwalPayments.length, 1, 'الدفعة لازم تُسجَّل مرة واحدة');
+      assert.strictEqual(fakeJawwalPayments[0].book_slug, 'test-book');
+      assert.strictEqual(fakeJawwalPayments[0].amount, 3);
+      const again = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: '12345', slug: 'test-book' }) });
+      const againBody = await again.json();
+      assert.strictEqual(again.status, 200);
+      assert.strictEqual(againBody.already, true, 'إعادة التأكيد لازم ترجع already بلا تكرار');
+      assert.strictEqual(fakeJawwalPayments.length, 1, 'ممنوع تسجيل الدفعة مرتين');
+    } finally { srv.close(); }
+  });
+
+  await check('HTTP جوال بي: تأكيد برمز خاطئ / منتهي / بصيغة غلط — بلا تسجيل دفعة', async () => {
+    resetJawwalTest();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book' }) });
+      fakeMaalScenario = 'bad-otp';
+      const bad = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: '00000', slug: 'test-book' }) });
+      assert.strictEqual(bad.status, 402);
+      assert.strictEqual((await bad.json()).reason, 'jawwal_confirm_failed');
+      assert.strictEqual(fakeJawwalPayments.length, 0, 'رمز خاطئ لازم ما يسجّل دفعة');
+      fakeMaalScenario = 'expired';
+      const exp = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: '12345', slug: 'test-book' }) });
+      assert.strictEqual(exp.status, 409);
+      assert.strictEqual((await exp.json()).reason, 'invoice_expired');
+      assert.strictEqual(fakeJawwalPayments.length, 0);
+      const fmt = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: 'abc', slug: 'test-book' }) });
+      assert.strictEqual(fmt.status, 400);
+      assert.strictEqual((await fmt.json()).reason, 'invalid_otp');
+    } finally { srv.close(); }
+  });
+
+  await check('HTTP جوال بي: /api/jawwal/payments — مقفولة بلا رمز لوحة، ومفتوحة به', async () => {
+    resetJawwalTest();
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const noAuth = await realFetch(`${base}/api/jawwal/payments`);
+      assert.strictEqual(noAuth.status, 401, 'قائمة الدفعات لازم ترفض بلا رمز');
+      // سجّل دفعة أولاً عبر المسار الكامل
+      await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book' }) });
+      const ok = await realFetch(`${base}/api/jawwal/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cor_invoice_id: 'SADCOR-TEST-001', otp: '12345', slug: 'test-book' }) });
+      assert.strictEqual(ok.status, 200);
+      const list = await botFetch(`${base}/api/jawwal/payments`);
+      const listBody = await list.json();
+      assert.strictEqual(list.status, 200, `payments: ${JSON.stringify(listBody)}`);
+      assert.strictEqual(listBody.ok, true);
+      assert.strictEqual(listBody.total, 1);
+      assert.strictEqual(listBody.payments[0].cor_invoice_id, 'SADCOR-TEST-001');
+      assert.strictEqual(listBody.payments[0].book_title, 'كتاب تجريبي');
+    } finally { srv.close(); }
+  });
+
+  await check('HTTP جوال بي: بلا بيانات MaalCards في env — المسارات ترد 503 ولا تنادي الـ API', async () => {
+    resetJawwalTest();
+    const savedUser = process.env.MAALCARDS_USERNAME;
+    const savedPass = process.env.MAALCARDS_PASSWORD;
+    delete process.env.MAALCARDS_USERNAME;
+    delete process.env.MAALCARDS_PASSWORD;
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const before = fakeMaalCalls.length;
+      const res = await realFetch(`${base}/api/jawwal/send_otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: '0591234567', slug: 'test-book' }) });
+      assert.strictEqual(res.status, 503);
+      assert.strictEqual((await res.json()).reason, 'service_not_configured');
+      assert.strictEqual(fakeMaalCalls.length, before, 'بلا بيانات ممنوع أي اتصال بـ MaalCards');
+    } finally {
+      srv.close();
+      process.env.MAALCARDS_USERNAME = savedUser;
+      process.env.MAALCARDS_PASSWORD = savedPass;
+    }
   });
 
   console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);
